@@ -76,10 +76,12 @@ class ReplayTest(unittest.TestCase):
         log.reply("m1", tools=[("t1", "Agent", {"prompt": "find"})], w5=1000, out=10)
         log.result("t1", "found", agent_id="a1")
         sub = Log(agent="a1").reply("x1", w5=10_000, out=1000)
-        results, _ = self.run_replay(log, (sub, "proj/s1/subagents/agent-a1.jsonl"))
+        results, combined = self.run_replay(log, (sub, "proj/s1/subagents/agent-a1.jsonl"))
         opus = 10_000 * 5 / 1e6 + 1000 * 20 / 1e6
         sonnet = 10_000 * 2.5 / 1e6 + 1000 * 10 / 1e6
         self.assertAlmostEqual(results["route"].saved, opus - sonnet)
+        self.assertTrue(results["route"].trade)
+        self.assertLess(combined.saved, results["route"].saved)
 
 
 if __name__ == "__main__":
