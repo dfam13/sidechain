@@ -31,6 +31,7 @@ It reads the session logs Claude Code keeps in `~/.claude/projects` and prints:
 - **The most expensive things you put in context.**
 - **Replay.** What each saver would have saved on your history.
 - **Guard on vs off.** Once the guard has run for a while, whether sessions with it cost less per verified task without verifying less.
+- **Model switches.** Each switch mid-conversation rewrites the whole context, so a short stint on a cheaper model can cost more than it saves. The audit shows which switches paid off and the break-even on your history.
 - **Plan limits.** On a Pro or Max plan, how much work fits in a 5-hour window before you hit the limit, and how much more the savers would fit. Shown when your logs record a limit hit.
 
 When the logs carry Claude Code's own cost record, the totals reconcile with it.
@@ -40,48 +41,55 @@ When the logs carry Claude Code's own cost record, the totals reconcile with it.
 A redacted run over six weeks of one developer's logs:
 
 ```
-SIDECHAIN AUDIT  16 sessions · 8,750 model requests · 2026-11-09 → 2026-12-18
+SIDECHAIN AUDIT  16 sessions · 8,830 model requests · 2026-11-09 → 2026-12-18
 
-WHERE THE MONEY WENT                                                   $860.58
-  re-reading context (cache reads)      51.4%  ██████████··········     $442.56
-  new context (cache writes)            26.1%  █████···············     $224.55
-  model output                          15.9%  ███·················     $136.43
-    of which reasoning: $55.79
+WHERE THE MONEY WENT                                                   $869.35
+  re-reading context (cache reads)      51.5%  ██████████··········     $447.50
+  new context (cache writes)            26.2%  █████···············     $227.47
+  model output                          16.0%  ███·················     $138.76
+    of which reasoning: $56.79
   uncached input                         0.0%  ····················       $0.07
-  background calls (not in logs)         6.6%  █···················      $56.99
-  subagents account for $136.35
+  background calls (not in logs)         6.4%  █···················      $55.54
+  subagents account for $136.36
 
 PER TASK  a task is everything the agent did after one of your prompts
-  1051 tasks · 184 changed code · 110 verified · 2 rejected
-  per task $0.82  ·  per code task $2.43  ·  per verified task $4.07
+  1056 tasks · 188 changed code · 112 verified · 2 rejected
+  per task $0.82  ·  per code task $2.42  ·  per verified task $4.06
 
 WHAT YOUR CONTEXT COST  written once, then re-read on every later turn
-  assistant replies                     25.8%  7.9M tokens              $222.38
-  fixed overhead (system, tools)        23.8%                           $204.93
-  Bash                                   9.5%  3.2M tokens               $81.79
-  mcp:claude-in-chrome                   9.2%  2.0M tokens               $78.82
-  Read                                   4.9%  2.0M tokens               $41.78
-  injected context                       3.7%  1.1M tokens               $32.06
+  assistant replies                     25.8%  8.0M tokens              $224.67
+  fixed overhead (system, tools)        24.0%                           $208.25
+  Bash                                   9.6%  3.2M tokens               $83.04
+  mcp:claude-in-chrome                   9.1%  2.0M tokens               $78.82
+  Read                                   4.8%  2.0M tokens               $41.78
+  injected context                       3.7%  1.1M tokens               $32.41
 
 REPLAY  what each saver would have saved on this history
   Stub re-reads of unchanged files                              none found
   Stub repeated identical tool calls                   0.0%         $0.10
   Filter test, build and install output                0.0%         $0.04
   Auto-repair failed edits (upper bound)               0.0%         $0.27
-  Terse prose, 50% shorter (estimate)                  1.4%        $11.79
-  Run general-purpose subagents on Sonnet (estimate)   7.1%        $60.98
-  Combined                                             8.5%        $73.18
+  Terse prose, 50% shorter (estimate)                  1.4%        $12.04
+  Run general-purpose subagents on Sonnet (estimate)   7.0%        $60.98
+  Start fresh after breaks (upper bound)               7.9%        $68.63
+  Skip model switches too short to pay off             1.9%        $16.30
+  Combined                                            18.2%       $158.37
+
+MODEL SWITCHES  switching models mid-conversation rewrites the whole context
+  18 switches in main conversations, net $62.94 saved
+  9 were too short to pay off and lost $16.30
+  a switch pays off after about 50 requests on the new model (median)
 
 PLAN LIMITS  Pro and Max plans reset usage in 5-hour windows
   limit reached in 5 of 57 windows, last on 2026-11-23
-  a window that hit the limit held $39.07 of API-equivalent usage (4 of 5 between $38.17 and $42.71)
+  a window that hit the limit held $38.98 of API-equivalent usage (4 of 5 between $38.08 and $42.61)
   1 hit came much sooner, likely the weekly limit or usage outside Claude Code
   reached 3.2 hours into the window (median)
-  other windows used $4.99 (median)
-  the replay's savers would fit 9% more work in each window
+  other windows used $4.97 (median)
+  the replay's savers would fit 22% more work in each window
   Claude Code usage on this machine only; chat on claude.ai and other devices share the limit.
 
-note: Claude Code's own cost record for 14 sessions: $838.84, Sidechain: $838.84 (-0.0%)
+note: Claude Code's own cost record for 14 sessions: $838.84, Sidechain: $842.80 (+0.5%)
 ```
 
 ## Usage
@@ -121,11 +129,13 @@ Prices are USD per million tokens. Write prices default to 1.25x and 2x input, c
 
   `--route-via hook` is narrower: it changes only general-purpose subagents started from Opus or Fable, by editing the Agent call. It stays off in auto mode, where Claude Code can reject a call a hook changed after review.
 
+- **After-break guard**, on by default. When you come back after the prompt cache expired (an hour for the main conversation) and the old context is large, the first prompt is stopped once with what it would cost: how many tokens get rewritten, the price, and the price of starting fresh with `/clear`. Send it again to go ahead, or `/compact` first to keep a summary. It never fires on slash commands or on turns Claude Code starts by itself, and only when starting fresh would save at least $0.30.
+
 ```sh
-sidechain guard install                  # output filter
+sidechain guard install                  # output filter and after-break guard
 sidechain guard install --route sonnet   # plus subagent routing
 sidechain guard status
-sidechain guard disable filter           # in this repo only; enable turns it back on
+sidechain guard disable filter           # in this repo only; also route or return
 sidechain guard uninstall
 ```
 
@@ -133,7 +143,7 @@ sidechain guard uninstall
 
 `disable` and `enable` take `--project PATH` to name another repo. They cover the filter, and routing when it runs with `--route-via hook`; env routing applies everywhere.
 
-Each trimmed output and routed subagent is logged to `~/.sidechain/guard.jsonl`, and each session the guard sees is marked under `~/.sidechain/sessions/`. `sidechain audit` matches that log to your sessions and reports what the guard actually saved: trimmed output priced over its real lifetime in context, and each routed subagent priced at the model it would have inherited against the one it actually ran on.
+Each trimmed output, routed subagent and stopped prompt is logged to `~/.sidechain/guard.jsonl`, and each session the guard sees is marked under `~/.sidechain/sessions/`. `sidechain audit` matches that log to your sessions and reports what the guard actually saved: trimmed output priced over its real lifetime in context, each routed subagent priced at the model it would have inherited against the one it actually ran on, and each stopped prompt counted as saved when the session didn't go on with the old context.
 
 Once five sessions with code changes have run on each side, `sidechain audit` adds **GUARD ON VS OFF**: cost per verified task and verified rate for sessions with the guard against those without, with a 90% range from resampling sessions, a verdict (keep, roll back or not clear yet) and the same split per repo. If a repo shows roll back, `sidechain guard disable filter` there. Sessions before and after the install also differ in what you worked on, so treat it as a trend.
 
@@ -159,6 +169,8 @@ The hook runs with the Python that ran the install, so install sidechain with pi
 | Auto-repair failed edits | everything a failed edit cost, as an upper bound | upper bound |
 | Terse prose | assistant prose 50% shorter, as caveman-style prompts aim for | estimate |
 | General-purpose subagents on Sonnet | the guard's routing: those subagents' Opus and Fable calls repriced at Sonnet 5.5 with the same tokens | estimate |
+| Start fresh after breaks | the after-break guard: when a new task starts on an expired cache with 40k+ tokens of old context, that context is neither rewritten nor re-read for the task | upper bound |
+| Skip short model switches | switches whose stint on the other model saved less than the two rewrites cost, repriced as if you had stayed | exact |
 
 The combined figure counts each piece of content once, at its largest cut.
 

@@ -6,6 +6,7 @@ import re
 import sys
 import time
 import traceback
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
@@ -20,7 +21,11 @@ ROUTE_FROM = ("claude-opus", "claude-fable", "claude-mythos")
 ROUTE_TYPES = ("general-purpose",)
 KEEP_DAYS = 14
 _MODEL = re.compile(r'"model"\s*:\s*"(claude-[^"]+)"')
-SAVERS = ("filter", "route")
+SAVERS = ("filter", "route", "return")
+RETURN_MIN_CARRIED = 40_000
+RETURN_MIN_SAVING = 0.30
+RETURN_SKIP = ("/", "<", "[", "I hit my usage limit while you were working")
+TAIL_BYTES = 262_144
 
 
 def home() -> Path:
@@ -228,6 +233,122 @@ def pre_tool_use(event: dict, route_to: Optional[str], route_types: Iterable[str
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": {**inp, "model": route_to}}}
 
 
+def _usage_record(line: str) -> Optional[dict]:
+    if '"usage"' not in line:
+        return None
+    try:
+        rec = json.loads(line)
+    except ValueError:
+        return None
+    msg = rec.get("message") or {}
+    if rec.get("type") == "assistant" and msg.get("usage") and msg.get("model") not in (None, "<synthetic>") \
+            and not rec.get("isSidechain"):
+        return rec
+    return None
+
+
+def _tail_records(path: str) -> List[dict]:
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            start = max(0, fh.tell() - TAIL_BYTES)
+            fh.seek(start)
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return []
+    return [r for r in map(_usage_record, lines[1:] if start else lines) if r]
+
+
+def _first_record(path: str, limit: int = 16 * 1024 * 1024) -> Optional[dict]:
+    read = 0
+    try:
+        with open(path, "rb") as fh:
+            for raw in fh:
+                read += len(raw)
+                rec = _usage_record(raw.decode("utf-8", "replace"))
+                if rec or read > limit:
+                    return rec
+    except OSError:
+        return None
+    return None
+
+
+def _seconds(ts: str) -> Optional[float]:
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError):
+        return None
+
+
+def return_check(event: dict, now: Optional[float] = None) -> Optional[dict]:
+    from .claude_code import parse_usage
+    from .pricing import PriceBook
+
+    prompt = str(event.get("prompt") or "").lstrip()
+    path = event.get("transcript_path")
+    if not path or not prompt or prompt.startswith(RETURN_SKIP):
+        return None
+    tail = _tail_records(path)
+    if not tail:
+        return None
+    last = tail[-1]
+    then = _seconds(last.get("timestamp") or "")
+    if then is None:
+        return None
+    usages = [parse_usage(r["message"]["usage"]) for r in tail[-5:]]
+    ttl = 3600 if any(u.write_1h for u in usages) else 300
+    gap = (now or time.time()) - then
+    if gap < ttl + 60:
+        return None
+    first = _first_record(path)
+    if not first:
+        return None
+    u = usages[-1]
+    context = u.prompt + u.output
+    fresh = parse_usage(first["message"]["usage"]).prompt
+    carried = context - fresh
+    price = PriceBook().lookup(last["message"]["model"])
+    if price is None or carried < RETURN_MIN_CARRIED:
+        return None
+    p = price.for_prompt(context)
+    rate = (p.write_1h if ttl == 3600 else p.write_5m) / 1e6
+    rewrite, start_fresh = context * rate, fresh * rate
+    if rewrite - start_fresh < RETURN_MIN_SAVING:
+        return None
+    return {"gap": gap, "context": context, "fresh": fresh, "carried": carried, "rewrite": rewrite,
+            "start_fresh": start_fresh, "last_ts": last.get("timestamp"), "model": last["message"]["model"]}
+
+
+def _ago(seconds: float) -> str:
+    return f"{seconds / 3600:.1f} h" if seconds >= 7200 else f"{seconds / 60:.0f} min"
+
+
+def user_prompt_submit(event: dict, now: Optional[float] = None) -> Optional[dict]:
+    found = return_check(event, now)
+    if not found:
+        return None
+    sid = str(event.get("session_id") or "unknown")
+    state = home() / "return" / (re.sub(r"[^\w.-]", "_", sid) + ".json")
+    try:
+        seen = json.loads(state.read_text(encoding="utf-8")).get("last_ts")
+    except (OSError, ValueError, AttributeError):
+        seen = None
+    if seen == found["last_ts"]:
+        log_event({"action": "return_pass", "session_id": sid, "context": found["context"]})
+        return None
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text(json.dumps({"last_ts": found["last_ts"]}), encoding="utf-8")
+    log_event({"action": "return", "session_id": sid, "gap_min": round(found["gap"] / 60), "model": found["model"],
+               "context": found["context"], "carried": found["carried"], "rewrite": round(found["rewrite"], 4),
+               "start_fresh": round(found["start_fresh"], 4)})
+    reason = (f"sidechain: {_ago(found['gap'])} since the last reply, so the prompt cache has expired. "
+              f"Sending this rewrites {found['context'] / 1000:.0f}k tokens of old context, about "
+              f"${found['rewrite']:.2f} at API prices. New task? Run /clear first (about "
+              f"${found['start_fresh']:.2f}). Same task? Send it again, or /compact first. "
+              "Turn this off with: sidechain guard disable return")
+    return {"decision": "block", "reason": reason}
+
+
 def run_hook(name: str, route_to: Optional[str] = None, route_types: Iterable[str] = ROUTE_TYPES,
              via: str = "env", stdin=None, stdout=None) -> int:
     stdin = stdin or sys.stdin
@@ -241,6 +362,8 @@ def run_hook(name: str, route_to: Optional[str] = None, route_types: Iterable[st
         mark_session(event, {"filter": filter_on, "route": route})
         if name == "post-tool-use" and filter_on:
             result = post_tool_use(event)
+        elif name == "user-prompt-submit" and saver_on("return", cwd):
+            result = user_prompt_submit(event)
         elif name == "pre-tool-use":
             result = pre_tool_use(event, route, route_types, via)
         else:

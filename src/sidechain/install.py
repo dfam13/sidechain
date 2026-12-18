@@ -40,7 +40,8 @@ def _arg(args: List[str], flag: str) -> Optional[str]:
 def hook_groups(route_to: Optional[str] = None, route_types=ROUTE_TYPES, via: str = "env") -> dict:
     route = ["--route", route_to, "--route-types", ",".join(route_types), "--route-via", via] if route_to else []
     groups = {"PostToolUse": [{"matcher": "^(Bash|PowerShell)$", "hooks": [_handler(["post-tool-use", *route])]}],
-              "SessionStart": [{"hooks": [_handler(["session-start", *route])]}]}
+              "SessionStart": [{"hooks": [_handler(["session-start", *route])]}],
+              "UserPromptSubmit": [{"hooks": [_handler(["user-prompt-submit", *route])]}]}
     if route_to:
         groups["PreToolUse"] = [{"matcher": "^(Agent|Task)$", "hooks": [_handler(["pre-tool-use", *route])]}]
     return groups

@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Tuple
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+from statistics import median
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from .filters import filter_output, should_filter
-from .guard import MIN_CHARS, MIN_GAIN, ROUTE_FROM, ROUTE_TYPES
+from .guard import MIN_CHARS, MIN_GAIN, RETURN_MIN_CARRIED, RETURN_MIN_SAVING, ROUTE_FROM, ROUTE_TYPES
 from .ledger import CHARS_PER_TOKEN, EDIT_TOOLS
-from .model import Item, Session, Thread
+from .model import Item, Request, Session, Thread, Usage
 from .pricing import PriceBook, cost_parts, normalize_model
 
 STUB_TOKENS = 30
@@ -66,6 +68,90 @@ def _route(thread: Thread, kind: str, book: PriceBook, result: PolicyResult) -> 
             result.add(saved, 0.0, "subagent", thread.agent_id or "")
 
 
+def _ts(s: str) -> Optional[float]:
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError):
+        return None
+
+
+def _old_sums(thread: Thread) -> List[float]:
+    old = [0.0]
+    for q in thread.requests:
+        old.append(old[-1] + q.old_rate)
+    return old
+
+
+def _after_break(thread: Thread, result: PolicyResult) -> None:
+    reqs = thread.requests
+    if thread.is_subagent or len(reqs) < 2:
+        return
+    old = _old_sums(thread)
+    bounds = sorted(set(thread.segment_starts) | {i for i, _ in thread.prompts} | {0, len(reqs)})
+    fresh = reqs[0].usage.prompt
+    for r, _ in thread.prompts:
+        if not 0 < r < len(reqs) or r in thread.segment_starts or not reqs[r].cold:
+            continue
+        a, b = _ts(reqs[r - 1].timestamp), _ts(reqs[r].timestamp)
+        if a is None or b is None or b - a < 300:
+            continue
+        carried = reqs[r - 1].usage.prompt + reqs[r - 1].usage.output - fresh
+        if carried < RETURN_MIN_CARRIED:
+            continue
+        end = next(e for e in bounds if e > r)
+        saved = carried * (reqs[r].birth_rate + old[end] - old[r + 1])
+        if carried * reqs[r].birth_rate >= RETURN_MIN_SAVING:
+            result.add(saved, carried, "after a break", f"{(b - a) / 3600:.1f} h, {carried / 1000:.0f}k tokens")
+
+
+def _repriced(price, u: Usage, cached: int) -> float:
+    if cached:
+        k1 = min(cached, u.write_1h)
+        k5 = min(cached - k1, u.write_5m)
+        u = replace(u, write_1h=u.write_1h - k1, write_5m=u.write_5m - k5, read=u.read + k1 + k5)
+    return sum(cost_parts(price, u).values())
+
+
+def switch_stints(thread: Thread, book: PriceBook) -> List[dict]:
+    reqs, out, r = thread.requests, [], 1
+    while r < len(reqs):
+        base = normalize_model(reqs[r - 1].model)
+        if normalize_model(reqs[r].model) == base:
+            r += 1
+            continue
+        e = r
+        while e < len(reqs) and normalize_model(reqs[e].model) != base:
+            e += 1
+        price = book.lookup(base)
+        stint = reqs[r:e]
+        if price is not None and all(q.parts for q in stint):
+            prev = reqs[r - 1].usage.prompt + reqs[r - 1].usage.output
+            first_base = _repriced(price, stint[0].usage, prev)
+            rest_base = sum(_repriced(price, q.usage, 0) for q in stint[1:])
+            back_extra = 0.0
+            if e < len(reqs) and reqs[e].cold:
+                cached = min(stint[-1].usage.prompt + stint[-1].usage.output, reqs[e].usage.write_5m + reqs[e].usage.write_1h)
+                back_extra = cached * (reqs[e].birth_rate - price.for_prompt(reqs[e].usage.prompt).cache_read / 1e6)
+            switch_cost = stint[0].cost - first_base + back_extra
+            rest_saving = rest_base - sum(q.cost for q in stint[1:])
+            per_req = rest_saving / (len(stint) - 1) if len(stint) > 1 else 0.0
+            out.append({"from": base, "to": normalize_model(stint[0].model), "requests": len(stint),
+                        "net": rest_saving - switch_cost, "switch_cost": switch_cost,
+                        "break_even": switch_cost / per_req if per_req > 0 else None, "ts": stint[0].timestamp})
+        r = e + 1
+    return out
+
+
+def model_switches(sessions: Iterable[Session], book: PriceBook) -> Optional[dict]:
+    stints = [x for s in sessions if s.main for x in switch_stints(s.main, book)]
+    if not stints:
+        return None
+    losing = [x for x in stints if x["net"] < 0]
+    evens = [x["break_even"] for x in stints if x["break_even"]]
+    return {"count": len(stints), "net": sum(x["net"] for x in stints), "losing": len(losing),
+            "lost": -sum(x["net"] for x in losing), "break_even": median(evens) if evens else None}
+
+
 def replay(sessions: Iterable[Session], book: PriceBook = None) -> Tuple[List[PolicyResult], PolicyResult]:
     reread = PolicyResult("reread", "Stub re-reads of unchanged files", "exact")
     repeat = PolicyResult("repeat", "Stub repeated identical tool calls", "exact")
@@ -73,6 +159,8 @@ def replay(sessions: Iterable[Session], book: PriceBook = None) -> Tuple[List[Po
     failed = PolicyResult("failed", "Auto-repair failed edits", "upper bound")
     terse = PolicyResult("terse", f"Terse prose, {int(TERSE_CUT * 100)}% shorter", "estimate")
     route = PolicyResult("route", "Run general-purpose subagents on Sonnet", "estimate")
+    fresh = PolicyResult("fresh", "Start fresh after breaks", "upper bound")
+    switch = PolicyResult("switch", "Skip model switches too short to pay off", "exact")
     combined = PolicyResult("all", "Combined", "")
 
     for s in sessions:
@@ -80,6 +168,11 @@ def replay(sessions: Iterable[Session], book: PriceBook = None) -> Tuple[List[Po
         for t in s.threads:
             if book is not None:
                 _route(t, kinds.get(t.agent_id, ""), book, route)
+                if not t.is_subagent:
+                    for x in switch_stints(t, book):
+                        if x["net"] < 0:
+                            switch.add(-x["net"], 0, f"{x['from']} -> {x['to']}", f"{x['requests']} requests")
+            _after_break(t, fresh)
             asst = _assistant_items(t)
             seen: Dict[tuple, Item] = {}
             cut: Dict[int, Tuple[Item, float]] = {}
@@ -113,9 +206,9 @@ def replay(sessions: Iterable[Session], book: PriceBook = None) -> Tuple[List[Po
             for it, d in cut.values():
                 combined.saved += d * it.rate_sum
                 combined.tokens += d
-    combined.saved += failed.saved + terse.saved + route.saved
-    combined.tokens += failed.tokens + terse.tokens
-    results = [reread, repeat, noisy, failed, terse, route]
+    combined.saved += failed.saved + terse.saved + route.saved + fresh.saved + switch.saved
+    combined.tokens += failed.tokens + terse.tokens + fresh.tokens
+    results = [reread, repeat, noisy, failed, terse, route, fresh, switch]
     for r in results:
         r.trim()
     return results, combined
@@ -134,6 +227,8 @@ def guard_savings(sessions: Iterable[Session], events: List[dict], book: PriceBo
                 for c in q.tool_calls:
                     if c.agent_id in threads:
                         spawned[c.id] = threads[c.agent_id]
+    mains = {s.session_id: s.main for s in sessions if s.main}
+    returns = {"count": 0, "fresh": 0, "saved": 0.0, "continued": 0, "paid": 0.0}
     filtered = {"count": 0, "chars": 0, "saved": 0.0}
     routed = {"count": 0, "saved": 0.0, "ran_on": {}}
     for e in events:
@@ -143,6 +238,16 @@ def guard_savings(sessions: Iterable[Session], events: List[dict], book: PriceBo
             filtered["count"] += 1
             filtered["chars"] += chars
             filtered["saved"] += chars / CHARS_PER_TOKEN * items[tid].rate_sum
+        elif e.get("action") == "return" and e.get("session_id") in mains:
+            when = _ts(e.get("ts") or "")
+            after = [q for q in mains[e["session_id"]].requests if (_ts(q.timestamp) or 0) > (when or 0)]
+            returns["count"] += 1
+            if after and after[0].usage.prompt >= 0.5 * float(e.get("context", 0)):
+                returns["continued"] += 1
+                returns["paid"] += float(e.get("rewrite", 0))
+            else:
+                returns["fresh"] += 1
+                returns["saved"] += float(e.get("rewrite", 0)) - float(e.get("start_fresh", 0))
         elif e.get("action") == "route" and tid in spawned:
             price = book.lookup(e.get("from") or "")
             if price is None:
@@ -154,4 +259,4 @@ def guard_savings(sessions: Iterable[Session], events: List[dict], book: PriceBo
             models = [normalize_model(q.model) for q in thread.requests]
             ran = max(set(models), key=models.count) if models else "?"
             routed["ran_on"][ran] = routed["ran_on"].get(ran, 0) + 1
-    return {"filtered": filtered, "routed": routed}
+    return {"filtered": filtered, "routed": routed, "returns": returns}
