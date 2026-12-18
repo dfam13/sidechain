@@ -51,7 +51,7 @@ def _collapse(lines):
 
 
 def filter_output(text: str) -> str:
-    lines = _collapse(raw.rsplit("\r", 1)[-1].rstrip() for raw in ANSI.sub("", text).split("\n"))
+    lines = _collapse(raw.rstrip("\r").rsplit("\r", 1)[-1].rstrip() for raw in ANSI.sub("", text).split("\n"))
     n = len(lines)
     if n <= HEAD + TAIL + 5:
         return "\n".join(lines)

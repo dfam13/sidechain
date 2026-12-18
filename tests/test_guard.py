@@ -51,6 +51,15 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(event["action"], "filter")
         self.assertGreater(event["before"], event["after"])
 
+    def test_windows_line_endings(self):
+        text = noisy().replace("\n", "\r\n") + "\r\n\r\nRan 300 tests in 0.5s\r\n\r\nFAILED (failures=1)"
+        out = guard.post_tool_use(self.bash("python -m unittest -v", text))
+        kept = out["hookSpecificOutput"]["updatedToolOutput"]["stdout"]
+        self.assertIn("test_case_0 PASSED", kept)
+        self.assertIn("test_broken FAILED", kept)
+        self.assertIn("Ran 300 tests", kept)
+        self.assertNotIn("repeated", kept)
+
     def test_leaves_other_commands_alone(self):
         self.assertIsNone(guard.post_tool_use(self.bash("python scripts/report.py --json", noisy())))
         self.assertIsNone(guard.post_tool_use(self.bash("cat build.log && make", noisy())))
