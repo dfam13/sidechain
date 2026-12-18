@@ -34,7 +34,8 @@ def _use_color(no_color: bool) -> bool:
 
 def audit(args) -> int:
     from .claude_code import default_root, find_logs, read_session_files
-    from .guard import read_events
+    from .compare import guard_comparison
+    from .guard import read_events, read_markers
     from .ledger import price_sessions
     from .limits import plan_limits
     from .policies import guard_savings, replay
@@ -66,8 +67,9 @@ def audit(args) -> int:
     guard = guard_savings(sessions, read_events(), book)
     total = sum(s.total_cost for s in sessions)
     limits = plan_limits(sessions, combined.saved / total if total else 0.0)
+    compare = guard_comparison(sessions, read_markers())
     summary = summarize(sessions, book, policies, combined, top=args.top, redact=args.redact, guard=guard,
-                        limits=limits)
+                        limits=limits, compare=compare)
     print(f"done in {time.time() - started:.1f}s", file=sys.stderr)
     if args.json:
         print(json.dumps(summary, indent=2))
@@ -77,14 +79,34 @@ def audit(args) -> int:
 
 
 def guard_cmd(args) -> int:
-    from .guard import home, read_events
+    from .guard import home, load_config, read_events, read_markers, set_saver
     from .install import install, installed, settings_path, uninstall
 
+    if args.action in ("enable", "disable"):
+        if not args.saver:
+            print(f"say which saver to {args.action}: filter or route", file=sys.stderr)
+            return 2
+        project = args.project or os.getcwd()
+        set_saver(args.saver, args.action == "enable", project)
+        print(f"{args.saver} {args.action}d for {project}")
+        if args.saver == "route":
+            print("note: per-repo routing applies with --route-via hook; env routing stays on everywhere")
+        return 0
+
     if args.action == "status":
+        seen = set()
         for scope in ("user", "project", "local"):
             path = settings_path(scope)
+            if path.resolve() in seen:
+                continue
+            seen.add(path.resolve())
             hooks = installed(path)
             print(f"{scope:8s} {path}: " + ("; ".join(hooks) if hooks else "not installed"))
+        for project, switches in sorted((load_config().get("projects") or {}).items()):
+            off = [k for k, v in switches.items() if v is False]
+            if off:
+                print(f"off      {project}: {', '.join(off)}")
+        print(f"sessions {len(read_markers())} with the guard on")
         events = read_events()
         filtered = [e for e in events if e.get("action") == "filter"]
         routed = [e for e in events if e.get("action") == "route"]
@@ -141,7 +163,9 @@ def build_parser() -> argparse.ArgumentParser:
     a.set_defaults(func=audit)
 
     g = sub.add_parser("guard", help="install hooks that apply the savers live in Claude Code")
-    g.add_argument("action", choices=["install", "uninstall", "status"])
+    g.add_argument("action", choices=["install", "uninstall", "status", "enable", "disable"])
+    g.add_argument("saver", nargs="?", choices=["filter", "route"], help="for enable and disable")
+    g.add_argument("--project", help="repo folder for enable and disable (default: current folder)")
     g.add_argument("--scope", choices=["user", "project", "local"], default="user",
                    help="user: ~/.claude/settings.json, project: .claude/settings.json, "
                         "local: .claude/settings.local.json")
@@ -154,7 +178,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.set_defaults(func=guard_cmd)
 
     h = sub.add_parser("hook", help=argparse.SUPPRESS)
-    h.add_argument("event", choices=["pre-tool-use", "post-tool-use"])
+    h.add_argument("event", choices=["pre-tool-use", "post-tool-use", "session-start"])
     h.add_argument("--route")
     h.add_argument("--route-types")
     h.add_argument("--route-via", choices=["env", "hook"], default="hook")
