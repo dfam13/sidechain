@@ -75,7 +75,7 @@ class GuardTest(unittest.TestCase):
                 "tool_input": {"prompt": "dig", "description": "research", **inp}}
 
     def test_routes_general_purpose_from_opus(self):
-        out = guard.pre_tool_use(self.agent(subagent_type="general-purpose"), "sonnet")
+        out = guard.pre_tool_use(self.agent(subagent_type="general-purpose"), "sonnet", via="hook")
         updated = out["hookSpecificOutput"]["updatedInput"]
         self.assertEqual(updated, {"prompt": "dig", "description": "research",
                                    "subagent_type": "general-purpose", "model": "sonnet"})
@@ -83,13 +83,21 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(guard.read_events()[0]["from"], "claude-opus-5-5")
 
     def test_does_not_route(self):
-        self.assertIsNone(guard.pre_tool_use(self.agent(subagent_type="general-purpose"), None))
-        self.assertIsNone(guard.pre_tool_use(self.agent(model="opus"), "sonnet"))
-        self.assertIsNone(guard.pre_tool_use(self.agent(subagent_type="fork"), "sonnet"))
-        self.assertIsNone(guard.pre_tool_use(self.agent("claude-sonnet-5-5"), "sonnet"))
+        self.assertIsNone(guard.pre_tool_use(self.agent(subagent_type="general-purpose"), None, via="hook"))
+        self.assertIsNone(guard.pre_tool_use(self.agent(model="opus"), "sonnet", via="hook"))
+        self.assertIsNone(guard.pre_tool_use(self.agent(subagent_type="fork"), "sonnet", via="hook"))
+        self.assertIsNone(guard.pre_tool_use(self.agent("claude-sonnet-5-5"), "sonnet", via="hook"))
         auto = self.agent()
         auto["permission_mode"] = "auto"
-        self.assertIsNone(guard.pre_tool_use(auto, "sonnet"))
+        self.assertIsNone(guard.pre_tool_use(auto, "sonnet", via="hook"))
+        self.assertEqual(guard.read_events(), [])
+
+    def test_env_mode_only_logs(self):
+        auto = self.agent()
+        auto["permission_mode"] = "auto"
+        self.assertIsNone(guard.pre_tool_use(auto, "sonnet", via="env"))
+        event = guard.read_events()[0]
+        self.assertEqual((event["action"], event["via"], event["to"]), ("route", "env", "sonnet"))
 
     def test_run_hook_never_fails(self):
         out = io.StringIO()
@@ -125,7 +133,8 @@ class InstallTest(unittest.TestCase):
         s = self.settings()
         self.assertEqual(s["model"], "opus")
         self.assertIn(self.mine, s["hooks"]["PostToolUse"])
-        self.assertEqual(len(installed(self.path)), 2)
+        self.assertEqual(s["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"})
+        self.assertEqual(len(installed(self.path)), 3)
         self.assertTrue(self.path.with_name("settings.json.sidechain-backup").exists())
 
     def test_install_twice_is_idempotent(self):
@@ -139,6 +148,24 @@ class InstallTest(unittest.TestCase):
         self.assertTrue(uninstall(self.path))
         self.assertEqual(self.settings(), {"model": "opus", "hooks": {"PostToolUse": [self.mine]}})
         self.assertFalse(uninstall(self.path))
+
+    def test_hook_routing_sets_no_env(self):
+        install(self.path, route_to="sonnet", via="hook")
+        self.assertNotIn("env", self.settings())
+        self.assertIn("--route-via hook", " ".join(installed(self.path)))
+
+    def test_env_conflict_is_refused(self):
+        self.path.write_text(json.dumps({"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "haiku"}}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            install(self.path, route_to="sonnet")
+        self.assertEqual(self.settings(), {"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "haiku"}})
+
+    def test_user_env_kept_on_uninstall(self):
+        self.path.write_text(json.dumps({"env": {"OTHER": "1", "CLAUDE_CODE_SUBAGENT_MODEL": "haiku"}}),
+                             encoding="utf-8")
+        install(self.path)
+        uninstall(self.path)
+        self.assertEqual(self.settings(), {"env": {"OTHER": "1", "CLAUDE_CODE_SUBAGENT_MODEL": "haiku"}})
 
     def test_dry_run_writes_nothing(self):
         before = self.path.read_text(encoding="utf-8")
@@ -167,6 +194,7 @@ class MeasuredSavingsTest(unittest.TestCase):
         self.assertEqual(g["filtered"]["count"], 1)
         self.assertGreater(g["filtered"]["saved"], 9000 * 5 / 1e6)
         self.assertAlmostEqual(g["routed"]["saved"], (10_000 * 5 + 1000 * 20 - 10_000 * 2.5 - 1000 * 10) / 1e6)
+        self.assertEqual(g["routed"]["ran_on"], {"claude-sonnet-5-5": 1})
 
 
 if __name__ == "__main__":
