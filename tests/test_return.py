@@ -52,13 +52,20 @@ class ReturnHookTest(unittest.TestCase):
     def test_leaves_warm_small_and_automatic_prompts_alone(self):
         self.assertIsNone(guard.user_prompt_submit(self.event, now=epoch(T0) + 600))
         for prompt in ("/compact", "<task-notification>done</task-notification>",
-                       "I hit my usage limit while you were working, but it has reset now."):
+                       "I hit my usage limit while you were working, but it has reset now.",
+                       "Scheduled start (the user asked at 20:48 to begin)", "Check-in the user asked for",
+                       "Reminder the user asked for: apply", "Another Claude session sent a message: hi",
+                       "(Re-invocation of /apply-jobs)", "This session is being continued from a previous one"):
             self.assertIsNone(guard.user_prompt_submit({**self.event, "prompt": prompt}, now=epoch(T0) + 7200))
         small = Log(session="s2").at(T0).prompt("a").reply("m1", w1h=10_000, out=100)
         small.prompt("b").reply("m2", read=10_000, w1h=5_000, out=100)
         path = small.write(self.dir / "s2.jsonl")
         self.assertIsNone(guard.user_prompt_submit({**self.event, "transcript_path": str(path)},
                                                    now=epoch(T0) + 7200))
+
+    def test_headless_runs_are_left_alone(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}):
+            self.assertIsNone(guard.user_prompt_submit(self.event, now=epoch(T0) + 7200))
 
     def test_repo_switch_turns_it_off(self):
         guard.set_saver("return", False, "/x")
