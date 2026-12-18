@@ -4,17 +4,16 @@ import json
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Tuple
 
-from .filters import filter_output, is_file_dump
+from .filters import filter_output, should_filter
+from .guard import MIN_CHARS, MIN_GAIN, ROUTE_FROM, ROUTE_TYPES
 from .ledger import CHARS_PER_TOKEN, EDIT_TOOLS
 from .model import Item, Session, Thread
 from .pricing import PriceBook, cost_parts, normalize_model
 
 STUB_TOKENS = 30
 MIN_REPEAT_TOKENS = 60
-MIN_FILTER_TOKENS = 400
 TERSE_CUT = 0.5
 ROUTE_TO = "claude-sonnet-5-5"
-ROUTE_FROM = ("claude-opus", "claude-fable", "claude-mythos")
 
 
 @dataclass
@@ -52,9 +51,14 @@ def _assistant_items(thread: Thread) -> Dict[int, Item]:
     return {it.src_req: it for it in thread.items if it.kind == "assistant" and it.src_req is not None}
 
 
-def _route(thread: Thread, book: PriceBook, result: PolicyResult) -> None:
+def _subagent_types(session: Session) -> Dict[str, str]:
+    return {c.agent_id: c.input.get("subagent_type") or "general-purpose"
+            for t in session.threads for q in t.requests for c in q.tool_calls if c.agent_id}
+
+
+def _route(thread: Thread, kind: str, book: PriceBook, result: PolicyResult) -> None:
     target = book.lookup(ROUTE_TO)
-    if target is None or not thread.is_subagent:
+    if target is None or not thread.is_subagent or kind not in ROUTE_TYPES:
         return
     for q in thread.requests:
         if normalize_model(q.model).startswith(ROUTE_FROM):
@@ -65,16 +69,17 @@ def _route(thread: Thread, book: PriceBook, result: PolicyResult) -> None:
 def replay(sessions: Iterable[Session], book: PriceBook = None) -> Tuple[List[PolicyResult], PolicyResult]:
     reread = PolicyResult("reread", "Stub re-reads of unchanged files", "exact")
     repeat = PolicyResult("repeat", "Stub repeated identical tool calls", "exact")
-    noisy = PolicyResult("noisy", "Filter noisy command output", "exact")
+    noisy = PolicyResult("noisy", "Filter test, build and install output", "exact")
     failed = PolicyResult("failed", "Auto-repair failed edits", "upper bound")
     terse = PolicyResult("terse", f"Terse prose, {int(TERSE_CUT * 100)}% shorter", "estimate")
-    route = PolicyResult("route", "Run subagents on Sonnet 5.5", "estimate")
+    route = PolicyResult("route", "Run general-purpose subagents on Sonnet", "estimate")
     combined = PolicyResult("all", "Combined", "")
 
     for s in sessions:
+        kinds = _subagent_types(s)
         for t in s.threads:
             if book is not None:
-                _route(t, book, route)
+                _route(t, kinds.get(t.agent_id, ""), book, route)
             asst = _assistant_items(t)
             seen: Dict[tuple, Item] = {}
             cut: Dict[int, Tuple[Item, float]] = {}
@@ -88,11 +93,11 @@ def replay(sessions: Iterable[Session], book: PriceBook = None) -> Tuple[List[Po
                     cut[id(it)] = (it, d)
                     continue
                 seen.setdefault(key, it)
-                if it.text and it.tokens >= MIN_FILTER_TOKENS:
-                    cmd = str(it.call.input.get("command") or "") if it.call else ""
-                    if not is_file_dump(cmd):
-                        d = it.tokens * (1 - len(filter_output(it.text)) / max(1, len(it.text)))
-                        if d > 0:
+                if it.text and len(it.text) >= MIN_CHARS and it.call is not None:
+                    if should_filter(str(it.call.input.get("command") or "")):
+                        kept = len(filter_output(it.text)) / len(it.text)
+                        if kept <= 1 - MIN_GAIN:
+                            d = it.tokens * (1 - kept)
                             noisy.add(d * it.rate_sum, d, it.label, it.detail)
                             cut[id(it)] = (it, d)
                 if it.tool in EDIT_TOOLS and it.is_error and it.call is not None:
@@ -114,3 +119,36 @@ def replay(sessions: Iterable[Session], book: PriceBook = None) -> Tuple[List[Po
     for r in results:
         r.trim()
     return results, combined
+
+
+def guard_savings(sessions: Iterable[Session], events: List[dict], book: PriceBook) -> dict:
+    items: Dict[str, Item] = {}
+    spawned: Dict[str, Thread] = {}
+    for s in sessions:
+        threads = {t.agent_id: t for t in s.threads if t.is_subagent}
+        for t in s.threads:
+            for it in t.items:
+                if it.call is not None:
+                    items[it.call.id] = it
+            for q in t.requests:
+                for c in q.tool_calls:
+                    if c.agent_id in threads:
+                        spawned[c.id] = threads[c.agent_id]
+    filtered = {"count": 0, "chars": 0, "saved": 0.0}
+    routed = {"count": 0, "saved": 0.0}
+    for e in events:
+        tid = e.get("tool_use_id")
+        if e.get("action") == "filter" and tid in items:
+            chars = max(0, int(e.get("before", 0)) - int(e.get("after", 0)))
+            filtered["count"] += 1
+            filtered["chars"] += chars
+            filtered["saved"] += chars / CHARS_PER_TOKEN * items[tid].rate_sum
+        elif e.get("action") == "route" and tid in spawned:
+            price = book.lookup(e.get("from") or "")
+            if price is None:
+                continue
+            thread = spawned[tid]
+            would = sum(sum(cost_parts(price, q.usage).values()) for q in thread.requests)
+            routed["count"] += 1
+            routed["saved"] += would - thread.cost
+    return {"filtered": filtered, "routed": routed}

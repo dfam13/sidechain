@@ -33,7 +33,7 @@ def _redact(s: str, on: bool) -> str:
 
 
 def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyResult],
-              combined: PolicyResult, top: int = 8, redact: bool = False) -> dict:
+              combined: PolicyResult, top: int = 8, redact: bool = False, guard: dict = None) -> dict:
     parts: Dict[str, float] = defaultdict(float)
     background: Dict[str, float] = defaultdict(float)
     models: Dict[str, float] = defaultdict(float)
@@ -116,6 +116,7 @@ def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyRes
             for p in policies
         ],
         "replay_combined": {"saved": combined.saved, "share": combined.saved / total if total else 0.0},
+        "guard": guard,
         "claude_code_reported": {
             "sessions": len(reported),
             "claude_code": sum(s.reported_cost for s in reported),
@@ -220,6 +221,17 @@ def render(r: dict, color: bool = True) -> str:
     out.append(f"  {bold('Combined'.ljust(50))}{comb['share'] * 100:6.1f}%  {green(bold(money(comb['saved']).rjust(12)))}")
     out.append(dim("  First-order: assumes the agent acts the same with leaner context. exact = priced from"))
     out.append(dim("  your logs, upper bound = best case, estimate = assumed reduction."))
+
+    g = r.get("guard")
+    if g and (g["filtered"]["count"] or g["routed"]["count"]):
+        out.append("")
+        heading("GUARD", "measured on sessions where sidechain guard was on")
+        f, rt = g["filtered"], g["routed"]
+        if f["count"]:
+            out.append(f"  trimmed {f['count']} outputs ({tokens(f['chars'] / 3.6)} tokens)"
+                       f"{'':<18}{green(money(f['saved']).rjust(12))}")
+        if rt["count"]:
+            out.append(f"  routed {rt['count']} subagents to a cheaper model{'':<16}{green(money(rt['saved']).rjust(12))}")
 
     notes = []
     cc = r.get("claude_code_reported")
