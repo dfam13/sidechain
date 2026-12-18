@@ -24,7 +24,8 @@ _MODEL = re.compile(r'"model"\s*:\s*"(claude-[^"]+)"')
 SAVERS = ("filter", "route", "return")
 RETURN_MIN_CARRIED = 40_000
 RETURN_MIN_SAVING = 0.30
-RETURN_SKIP = ("/", "<", "[", "I hit my usage limit while you were working")
+RETURN_SKIP = re.compile(r"^(/|<|\[|\(|I hit my usage limit|This session is being continued|Another Claude session"
+                         r"|Scheduled (start|resume)|(Check-in|Reminder) the user asked)")
 TAIL_BYTES = 262_144
 
 
@@ -286,7 +287,9 @@ def return_check(event: dict, now: Optional[float] = None) -> Optional[dict]:
 
     prompt = str(event.get("prompt") or "").lstrip()
     path = event.get("transcript_path")
-    if not path or not prompt or prompt.startswith(RETURN_SKIP):
+    if not path or not prompt or RETURN_SKIP.match(prompt):
+        return None
+    if os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk"):
         return None
     tail = _tail_records(path)
     if not tail:
