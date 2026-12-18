@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sidechain"
+version = "0.1.0"
+description = "Cut what your coding agent costs per finished task, with cache-exact accounting and a replay of your own history."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "dfam13" }]
+dependencies = []
+keywords = ["claude-code", "llm", "tokens", "cost", "prompt-caching", "agents"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Environment :: Console",
+    "Topic :: Software Development",
+]
+
+[project.urls]
+Homepage = "https://github.com/dfam13/sidechain"
+
+[project.scripts]
+sidechain = "sidechain.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
