@@ -10,6 +10,7 @@ from typing import List, Optional
 from .guard import ROUTE_TYPES
 
 TIMEOUT = 10
+ENV_KEY = "CLAUDE_CODE_SUBAGENT_MODEL"
 
 
 def settings_path(scope: str, cwd: Optional[str] = None) -> Path:
@@ -30,10 +31,16 @@ def is_ours(handler: dict) -> bool:
     return list(args[:3]) == ["-m", "sidechain", "hook"]
 
 
-def hook_groups(route_to: Optional[str] = None, route_types=ROUTE_TYPES) -> dict:
+def _arg(args: List[str], flag: str) -> Optional[str]:
+    if flag in args and args.index(flag) + 1 < len(args):
+        return args[args.index(flag) + 1]
+    return None
+
+
+def hook_groups(route_to: Optional[str] = None, route_types=ROUTE_TYPES, via: str = "env") -> dict:
     groups = {"PostToolUse": [{"matcher": "^(Bash|PowerShell)$", "hooks": [_handler(["post-tool-use"])]}]}
     if route_to:
-        args = ["pre-tool-use", "--route", route_to, "--route-types", ",".join(route_types)]
+        args = ["pre-tool-use", "--route", route_to, "--route-types", ",".join(route_types), "--route-via", via]
         groups["PreToolUse"] = [{"matcher": "^(Agent|Task)$", "hooks": [_handler(args)]}]
     return groups
 
@@ -47,25 +54,41 @@ def _load(path: Path) -> dict:
 
 def strip(settings: dict) -> dict:
     hooks = settings.get("hooks")
-    if not isinstance(hooks, dict):
-        return settings
-    for event in list(hooks):
-        groups = []
-        for group in hooks[event] or []:
-            kept = [h for h in group.get("hooks", []) if not is_ours(h)]
-            if kept:
-                groups.append({**group, "hooks": kept})
-        if groups:
-            hooks[event] = groups
-        else:
-            del hooks[event]
-    if not hooks:
-        del settings["hooks"]
+    env_routes = set()
+    if isinstance(hooks, dict):
+        for event in list(hooks):
+            groups = []
+            for group in hooks[event] or []:
+                kept = []
+                for h in group.get("hooks", []):
+                    if not is_ours(h):
+                        kept.append(h)
+                    elif _arg(list(h.get("args") or []), "--route-via") == "env":
+                        env_routes.add(_arg(list(h["args"]), "--route"))
+                if kept:
+                    groups.append({**group, "hooks": kept})
+            if groups:
+                hooks[event] = groups
+            else:
+                del hooks[event]
+        if not hooks:
+            del settings["hooks"]
+    env = settings.get("env")
+    if isinstance(env, dict) and env.get(ENV_KEY) in env_routes:
+        del env[ENV_KEY]
+        if not env:
+            del settings["env"]
     return settings
 
 
-def merged(settings: dict, groups: dict) -> dict:
+def merged(settings: dict, groups: dict, env_route: Optional[str] = None) -> dict:
     settings = strip(settings)
+    if env_route:
+        env = settings.setdefault("env", {})
+        if env.get(ENV_KEY) not in (None, env_route):
+            raise ValueError(f"{ENV_KEY} is already set to {env[ENV_KEY]!r}; "
+                             "remove it or use --route-via hook")
+        env[ENV_KEY] = env_route
     hooks = settings.setdefault("hooks", {})
     for event, new in groups.items():
         hooks.setdefault(event, []).extend(new)
@@ -80,8 +103,10 @@ def _write(path: Path, settings: dict) -> None:
     path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
 
 
-def install(path: Path, route_to: Optional[str] = None, route_types=ROUTE_TYPES, dry_run: bool = False) -> dict:
-    settings = merged(_load(path), hook_groups(route_to, route_types))
+def install(path: Path, route_to: Optional[str] = None, route_types=ROUTE_TYPES, via: str = "env",
+            dry_run: bool = False) -> dict:
+    env_route = route_to if route_to and via == "env" else None
+    settings = merged(_load(path), hook_groups(route_to, route_types, via), env_route)
     if not dry_run:
         _write(path, settings)
     return settings
@@ -109,4 +134,7 @@ def installed(path: Path) -> List[str]:
             for h in group.get("hooks", []):
                 if is_ours(h):
                     found.append(f"{event}: {' '.join(h['args'][3:])}")
+    env = settings.get("env") or {}
+    if found and env.get(ENV_KEY):
+        found.append(f"env: {ENV_KEY}={env[ENV_KEY]}")
     return found
