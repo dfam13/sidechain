@@ -67,13 +67,14 @@ WHAT YOUR CONTEXT COST  written once, then re-read on every later turn
 REPLAY  what each saver would have saved on this history
   Stub re-reads of unchanged files                              none found
   Stub repeated identical tool calls                   0.0%         $0.10
-  Filter test, build and install output                0.0%         $0.04
+  Filter test, build and install output                         none found
   Auto-repair failed edits (upper bound)               0.0%         $0.27
-  Terse prose, 50% shorter (estimate)                  1.4%        $12.04
-  Run general-purpose subagents on Sonnet (estimate)   7.0%        $60.98
-  Start fresh after breaks (upper bound)               7.9%        $68.63
-  Skip model switches too short to pay off             1.9%        $16.30
-  Combined                                            18.2%       $158.37
+  Terse prose, 50% shorter (estimate)                  1.4%        $12.13
+  Subagents on Sonnet (quality trade)                  7.0%        $61.42
+  Start fresh after breaks (upper bound)               7.8%        $68.63
+  Skip model switches too short to pay off             1.9%        $16.59
+  Combined, same quality                              11.1%        $97.73
+  With quality trades                                 18.1%       $159.15
 
 MODEL SWITCHES  switching models mid-conversation rewrites the whole context
   18 switches in main conversations, net $62.94 saved
@@ -86,7 +87,7 @@ PLAN LIMITS  Pro and Max plans reset usage in 5-hour windows
   1 hit came much sooner, likely the weekly limit or usage outside Claude Code
   reached 3.2 hours into the window (median)
   other windows used $4.97 (median)
-  the replay's savers would fit 22% more work in each window
+  the replay's savers would fit 12% more work in each window
   Claude Code usage on this machine only; chat on claude.ai and other devices share the limit.
 
 note: Claude Code's own cost record for 14 sessions: $838.84, Sidechain: $842.80 (+0.5%)
@@ -125,7 +126,7 @@ Prices are USD per million tokens. Write prices default to 1.25x and 2x input, c
 `sidechain guard install` adds hooks to Claude Code's `~/.claude/settings.json`:
 
 - **Output filter**, on by default. When a test, build, install or lint command (pytest, npm test, cargo build, pip install, eslint and so on) prints more than 2,000 characters, the agent gets the head, the tail and every error or warning line with a little context around it. The full output is saved under `~/.sidechain/out/`, and the trimmed version ends with its path, so the agent can still read the rest. Everything else passes through untouched, including your own scripts and anything that prints files (`cat`, `git diff`).
-- **Subagent routing**, opt-in with `--route sonnet`. Subagents that don't choose a model run on Sonnet instead of inheriting the main conversation's model. By default this sets Claude Code's `CLAUDE_CODE_SUBAGENT_MODEL` in the same settings file, which works in every permission mode, auto mode included. Subagents whose definition or call names a model keep it. If you already set that variable yourself, the install stops instead of overwriting it. Skip routing if your main conversation runs on Haiku: it would move subagents up to Sonnet.
+- **Subagent routing**, opt-in with `--route sonnet`. This is a quality trade: a smaller model does the subagent's work. It pays off for mechanical work like searching and summarising, but Claude Code already runs its own search and fetch agents on Haiku. On my logs every subagent it would have moved was a review, an audit or a build, and in a side-by-side review Opus caught the hardest bug Sonnet missed. So it stays off unless you choose it, and the audit counts it apart. Subagents that don't choose a model run on Sonnet instead of inheriting the main conversation's model. By default this sets Claude Code's `CLAUDE_CODE_SUBAGENT_MODEL` in the same settings file, which works in every permission mode, auto mode included. Subagents whose definition or call names a model keep it. If you already set that variable yourself, the install stops instead of overwriting it. Skip routing if your main conversation runs on Haiku: it would move subagents up to Sonnet.
 
   `--route-via hook` is narrower: it changes only general-purpose subagents started from Opus or Fable, by editing the Agent call. It stays off in auto mode, where Claude Code can reject a call a hook changed after review.
 
@@ -168,11 +169,11 @@ The hook runs with the Python that ran the install, so install sidechain with pi
 | Filter test, build and install output | the guard's output filter, same rule: output over 2,000 characters keeps the head, the tail and every error or warning line; repeats collapse, colour codes go | exact |
 | Auto-repair failed edits | everything a failed edit cost, as an upper bound | upper bound |
 | Terse prose | assistant prose 50% shorter, as caveman-style prompts aim for | estimate |
-| General-purpose subagents on Sonnet | the guard's routing: those subagents' Opus and Fable calls repriced at Sonnet 5.5 with the same tokens | estimate |
+| Subagents on Sonnet | the guard's routing: general-purpose subagents' Opus and Fable calls repriced at Sonnet 5.5 with the same tokens | quality trade |
 | Start fresh after breaks | the after-break guard: when a new task starts on an expired cache with 40k+ tokens of old context, that context is neither rewritten nor re-read for the task | upper bound |
 | Skip short model switches | switches whose stint on the other model saved less than the two rewrites cost, repriced as if you had stayed | exact |
 
-The combined figure counts each piece of content once, at its largest cut.
+The combined figure counts each piece of content once, at its largest cut, and leaves out quality trades: savers that hand work to a smaller model. Those are added on a second line.
 
 ## Privacy
 
