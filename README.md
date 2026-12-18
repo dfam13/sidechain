@@ -162,12 +162,12 @@ Everything runs locally. `audit` reads usage numbers, tool names and inputs, and
 
 ## Roadmap
 
-- **v0.3 adaptive**: per repo, keep each saver only while it lowers cost per verified task, and roll back any that lower the verified rate.
+- **v0.4 adaptive**: per repo, keep each saver only while it lowers cost per verified task, and roll back any that lower the verified rate.
 - Logs from other agents.
 
 ## Limitations
 
-- The replay is first-order. Leaner context can change what the agent does next, for better or worse. The guard measures the savings for real, but its effect on quality isn't measured yet; that's v0.3.
+- The replay is first-order. Leaner context can change what the agent does next, for better or worse. The guard measures the savings for real, but its effect on quality isn't measured yet; that's v0.4.
 - With `--route-via hook`, routing relies on Claude Code honouring a hook's change to the Agent call; the docs don't promise this. Either way, `sidechain audit` lists the model each routed subagent actually ran on, so you can check.
 - Plan limits are inferred. Sidechain finds limit hits and resets in your logs and rebuilds the 5-hour windows from your Claude Code requests; it can't see chat on claude.ai, other devices or the weekly cap, and API-equivalent dollars are a proxy for how plans count usage.
 - Verification is a heuristic built from test commands, commits and your next prompt.
