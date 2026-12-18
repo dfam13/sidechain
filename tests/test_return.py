@@ -63,6 +63,35 @@ class ReturnHookTest(unittest.TestCase):
         self.assertIsNone(guard.user_prompt_submit({**self.event, "transcript_path": str(path)},
                                                    now=epoch(T0) + 7200))
 
+    def test_compaction_after_the_last_reply(self):
+        log = big_session()
+        log.compact()
+        path = log.write(self.dir / "c.jsonl")
+        self.assertIsNone(guard.user_prompt_submit({**self.event, "transcript_path": str(path)},
+                                                   now=epoch(T0) + 7200))
+
+    def test_typed_prompts_that_look_like_markup_still_count(self):
+        for prompt in ("<pasted_content id=1>log</pasted_content> why does this fail", "/home/me/app.py fails",
+                       "(quick one) rename it"):
+            out = guard.user_prompt_submit({**self.event, "prompt": prompt, "session_id": prompt[:5]},
+                                           now=epoch(T0) + 7200)
+            self.assertEqual(out["decision"], "block", prompt)
+
+    def test_shared_prefix_is_priced_as_a_read(self):
+        log = Log(session="s3").at(T0).prompt("a").reply("m1", read=40_000, w1h=10_000, out=100)
+        log.prompt("b").reply("m2", read=50_000, w1h=150_000, out=500)
+        path = log.write(self.dir / "s3.jsonl")
+        found = guard.return_check({**self.event, "transcript_path": str(path)}, now=epoch(T0) + 7200)
+        self.assertAlmostEqual(found["start_fresh"], 10_000 * 8 / 1e6 + 40_000 * 0.2 / 1e6)
+        self.assertAlmostEqual(found["rewrite"], 160_500 * 8 / 1e6 + 40_000 * 0.2 / 1e6)
+
+    def test_odd_lines_do_not_break_it(self):
+        path = big_session().write(self.dir / "odd.jsonl")
+        text = path.read_text(encoding="utf-8")
+        path.write_text('["usage"]\n"usage"\n' + text.replace('"assistant"', '"assistant", "note": "a\u2028b"'), encoding="utf-8")
+        out = guard.user_prompt_submit({**self.event, "transcript_path": str(path)}, now=epoch(T0) + 7200)
+        self.assertEqual(out["decision"], "block")
+
     def test_headless_runs_are_left_alone(self):
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}):
             self.assertIsNone(guard.user_prompt_submit(self.event, now=epoch(T0) + 7200))
