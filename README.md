@@ -30,6 +30,7 @@ It reads the session logs Claude Code keeps in `~/.claude/projects` and prints:
 - **What your context cost.** Every tool output, file read, reply and prompt, priced over its real lifetime: written once, then re-read on every turn until compaction.
 - **The most expensive things you put in context.**
 - **Replay.** What each saver would have saved on your history.
+- **Guard on vs off.** Once the guard has run for a while, whether sessions with it cost less per verified task without verifying less.
 - **Plan limits.** On a Pro or Max plan, how much work fits in a 5-hour window before you hit the limit, and how much more the savers would fit. Shown when your logs record a limit hit.
 
 When the logs carry Claude Code's own cost record, the totals reconcile with it.
@@ -124,12 +125,17 @@ Prices are USD per million tokens. Write prices default to 1.25x and 2x input, c
 sidechain guard install                  # output filter
 sidechain guard install --route sonnet   # plus subagent routing
 sidechain guard status
+sidechain guard disable filter           # in this repo only; enable turns it back on
 sidechain guard uninstall
 ```
 
 `--scope project` writes `.claude/settings.json` in the current repo instead, and `--scope local` writes `.claude/settings.local.json`. `--dry-run` prints the result without writing it. Your own settings and hooks are kept, and the first install leaves a backup next to the file. Restart Claude Code sessions after installing.
 
-Each trimmed output and routed subagent is logged to `~/.sidechain/guard.jsonl`. `sidechain audit` matches that log to your sessions and reports what the guard actually saved: trimmed output priced over its real lifetime in context, and each routed subagent priced at the model it would have inherited against the one it actually ran on.
+`disable` and `enable` take `--project PATH` to name another repo. They cover the filter, and routing when it runs with `--route-via hook`; env routing applies everywhere.
+
+Each trimmed output and routed subagent is logged to `~/.sidechain/guard.jsonl`, and each session the guard sees is marked under `~/.sidechain/sessions/`. `sidechain audit` matches that log to your sessions and reports what the guard actually saved: trimmed output priced over its real lifetime in context, and each routed subagent priced at the model it would have inherited against the one it actually ran on.
+
+Once five sessions with code changes have run on each side, `sidechain audit` adds **GUARD ON VS OFF**: cost per verified task and verified rate for sessions with the guard against those without, with a 90% range from resampling sessions, a verdict (keep, roll back or not clear yet) and the same split per repo. If a repo shows roll back, `sidechain guard disable filter` there. Sessions before and after the install also differ in what you worked on, so treat it as a trend.
 
 The hook runs with the Python that ran the install, so install sidechain with pip (or pipx) first. It adds about 0.1 s per shell command. If it fails, the output passes through unchanged and the error goes to `~/.sidechain/errors.log`.
 
@@ -162,7 +168,7 @@ Everything runs locally. `audit` reads usage numbers, tool names and inputs, and
 
 ## Roadmap
 
-- **v0.4 adaptive**: per repo, keep each saver only while it lowers cost per verified task, and roll back any that lower the verified rate.
+- **v0.4 adaptive**: act on the guard on vs off verdicts by itself, per repo and per saver, instead of leaving the switch to you.
 - Logs from other agents.
 
 ## Limitations
