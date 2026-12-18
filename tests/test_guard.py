@@ -156,13 +156,13 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(s["model"], "opus")
         self.assertIn(self.mine, s["hooks"]["PostToolUse"])
         self.assertEqual(s["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"})
-        self.assertEqual(len(installed(self.path)), 4)
+        self.assertEqual(len(installed(self.path)), 5)
         self.assertTrue(self.path.with_name("settings.json.sidechain-backup").exists())
 
     def test_install_twice_is_idempotent(self):
         install(self.path)
         install(self.path)
-        self.assertEqual(len(installed(self.path)), 2)
+        self.assertEqual(len(installed(self.path)), 3)
         self.assertEqual(len(self.settings()["hooks"]["PostToolUse"]), 2)
 
     def test_uninstall_leaves_user_hooks(self):
