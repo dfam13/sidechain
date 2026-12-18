@@ -38,7 +38,7 @@ def audit(args) -> int:
     from .guard import read_events, read_markers
     from .ledger import price_sessions
     from .limits import plan_limits
-    from .policies import guard_savings, replay
+    from .policies import guard_savings, model_switches, replay
     from .pricing import PriceBook
     from .report import render, summarize
 
@@ -69,7 +69,7 @@ def audit(args) -> int:
     limits = plan_limits(sessions, combined.saved / total if total else 0.0)
     compare = guard_comparison(sessions, read_markers())
     summary = summarize(sessions, book, policies, combined, top=args.top, redact=args.redact, guard=guard,
-                        limits=limits, compare=compare)
+                        limits=limits, compare=compare, switches=model_switches(sessions, book))
     print(f"done in {time.time() - started:.1f}s", file=sys.stderr)
     if args.json:
         print(json.dumps(summary, indent=2))
@@ -84,7 +84,7 @@ def guard_cmd(args) -> int:
 
     if args.action in ("enable", "disable"):
         if not args.saver:
-            print(f"say which saver to {args.action}: filter or route", file=sys.stderr)
+            print(f"say which saver to {args.action}: filter, route or return", file=sys.stderr)
             return 2
         project = args.project or os.getcwd()
         set_saver(args.saver, args.action == "enable", project)
@@ -164,7 +164,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     g = sub.add_parser("guard", help="install hooks that apply the savers live in Claude Code")
     g.add_argument("action", choices=["install", "uninstall", "status", "enable", "disable"])
-    g.add_argument("saver", nargs="?", choices=["filter", "route"], help="for enable and disable")
+    g.add_argument("saver", nargs="?", choices=["filter", "route", "return"], help="for enable and disable")
     g.add_argument("--project", help="repo folder for enable and disable (default: current folder)")
     g.add_argument("--scope", choices=["user", "project", "local"], default="user",
                    help="user: ~/.claude/settings.json, project: .claude/settings.json, "
@@ -178,7 +178,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.set_defaults(func=guard_cmd)
 
     h = sub.add_parser("hook", help=argparse.SUPPRESS)
-    h.add_argument("event", choices=["pre-tool-use", "post-tool-use", "session-start"])
+    h.add_argument("event", choices=["pre-tool-use", "post-tool-use", "session-start", "user-prompt-submit"])
     h.add_argument("--route")
     h.add_argument("--route-types")
     h.add_argument("--route-via", choices=["env", "hook"], default="hook")

@@ -44,7 +44,7 @@ def _pct(x: float) -> str:
 
 def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyResult],
               combined: PolicyResult, top: int = 8, redact: bool = False, guard: dict = None,
-              limits: dict = None, compare: dict = None) -> dict:
+              limits: dict = None, compare: dict = None, switches: dict = None) -> dict:
     parts: Dict[str, float] = defaultdict(float)
     background: Dict[str, float] = defaultdict(float)
     models: Dict[str, float] = defaultdict(float)
@@ -129,6 +129,7 @@ def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyRes
         "replay_combined": {"saved": combined.saved, "share": combined.saved / total if total else 0.0},
         "guard": guard,
         "limits": limits,
+        "switches": switches,
         "compare": _redact_projects(compare, redact),
         "claude_code_reported": {
             "sessions": len(reported),
@@ -236,7 +237,7 @@ def render(r: dict, color: bool = True) -> str:
     out.append(dim("  your logs, upper bound = best case, estimate = assumed reduction."))
 
     g = r.get("guard")
-    if g and (g["filtered"]["count"] or g["routed"]["count"]):
+    if g and (g["filtered"]["count"] or g["routed"]["count"] or g.get("returns", {}).get("count")):
         out.append("")
         heading("GUARD", "measured on sessions where sidechain guard was on")
         f, rt = g["filtered"], g["routed"]
@@ -248,6 +249,12 @@ def render(r: dict, color: bool = True) -> str:
             ran = ", ".join(f"{n} on {m}" for m, n in sorted(rt.get("ran_on", {}).items(), key=lambda kv: -kv[1]))
             if ran:
                 out.append(dim(f"    ran: {ran}"))
+        rt = g.get("returns") or {}
+        if rt.get("count"):
+            out.append(f"  stopped {rt['count']} prompts after a break, you started fresh {rt['fresh']} times"
+                       f"{'':<3}{green(money(rt['saved']).rjust(12))}")
+            if rt["continued"]:
+                out.append(dim(f"    continued {rt['continued']} times, rewriting {money(rt['paid'])} of old context"))
 
     cmp = r.get("compare")
     if cmp:
@@ -273,6 +280,16 @@ def render(r: dict, color: bool = True) -> str:
                     name = p["project"].replace("\\", "/").rstrip("/").split("/")[-1]
                     out.append(f"    {name[:30]:<30} {_pct(p['diff']):>6}  {p['verdict']}")
             out.append(dim("  Sessions differ in more than the guard, so read this as a trend, not proof."))
+
+    sw = r.get("switches")
+    if sw:
+        out.append("")
+        heading("MODEL SWITCHES", "switching models mid-conversation rewrites the whole context")
+        out.append(f"  {sw['count']} switches in main conversations, net {money(sw['net'])} saved")
+        if sw["losing"]:
+            out.append(f"  {sw['losing']} were too short to pay off and lost {money(sw['lost'])}")
+        if sw["break_even"]:
+            out.append(f"  a switch pays off after about {sw['break_even']:.0f} requests on the new model (median)")
 
     lim = r.get("limits")
     if lim:
