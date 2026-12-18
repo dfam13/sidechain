@@ -7,7 +7,7 @@ pip install git+https://github.com/dfam13/sidechain
 sidechain audit
 ```
 
-No dependencies, no network calls, nothing changed in your setup. Python 3.10+.
+No dependencies, no network calls. `audit` only reads; `guard` adds hooks that apply the savers live. Python 3.10+.
 
 ## Why
 
@@ -38,37 +38,37 @@ When the logs carry Claude Code's own cost record, the totals reconcile with it.
 A redacted run over six weeks of one developer's logs:
 
 ```
-SIDECHAIN AUDIT  16 sessions · 8,653 model requests · 2026-11-09 → 2026-12-18
+SIDECHAIN AUDIT  16 sessions · 8,709 model requests · 2026-11-09 → 2026-12-18
 
-WHERE THE MONEY WENT                                                   $850.91
-  re-reading context (cache reads)      51.4%  ██████████··········     $437.56
-  new context (cache writes)            26.1%  █████···············     $222.42
-  model output                          15.7%  ███·················     $133.88
-    of which reasoning: $54.67
+WHERE THE MONEY WENT                                                   $855.93
+  re-reading context (cache reads)      51.4%  ██████████··········     $440.24
+  new context (cache writes)            26.1%  █████···············     $223.28
+  model output                          15.8%  ███·················     $135.36
+    of which reasoning: $55.36
   uncached input                         0.0%  ····················       $0.07
   background calls (not in logs)         6.7%  █···················      $56.99
-  subagents account for $136.33
+  subagents account for $136.35
 
 PER TASK  a task is everything the agent did after one of your prompts
-  1042 tasks · 179 changed code · 107 verified · 2 rejected
-  per task $0.82  ·  per code task $2.46  ·  per verified task $4.11
+  1048 tasks · 183 changed code · 110 verified · 2 rejected
+  per task $0.82  ·  per code task $2.43  ·  per verified task $4.04
 
 WHAT YOUR CONTEXT COST  written once, then re-read on every later turn
-  assistant replies                     25.8%  7.7M tokens              $219.30
-  fixed overhead (system, tools)        23.7%                           $201.70
-  Bash                                   9.6%  3.1M tokens               $81.32
-  mcp:claude-in-chrome                   9.3%  2.0M tokens               $78.82
-  Read                                   4.9%  2.0M tokens               $41.66
-  injected context                       3.7%  1.0M tokens               $31.80
+  assistant replies                     25.8%  7.8M tokens              $221.01
+  fixed overhead (system, tools)        23.7%                           $202.99
+  Bash                                   9.5%  3.1M tokens               $81.52
+  mcp:claude-in-chrome                   9.2%  2.0M tokens               $78.82
+  Read                                   4.9%  2.0M tokens               $41.72
+  injected context                       3.7%  1.0M tokens               $31.91
 
 REPLAY  what each saver would have saved on this history
   Stub re-reads of unchanged files                              none found
   Stub repeated identical tool calls                   0.0%         $0.10
-  Filter noisy command output                          2.7%        $22.84
-  Auto-repair failed edits (upper bound)               0.0%         $0.21
-  Terse prose, 50% shorter (estimate)                  1.4%        $11.69
-  Run subagents on Sonnet 5.5 (estimate)               7.5%        $63.52
-  Combined                                            11.6%        $98.36
+  Filter test, build and install output                0.0%         $0.04
+  Auto-repair failed edits (upper bound)               0.0%         $0.25
+  Terse prose, 50% shorter (estimate)                  1.4%        $11.75
+  Run general-purpose subagents on Sonnet (estimate)   7.1%        $60.98
+  Combined                                             8.5%        $73.12
 
 note: Claude Code's own cost record for 14 sessions: $838.84, Sidechain: $838.84 (-0.0%)
 ```
@@ -101,6 +101,26 @@ Prices are USD per million tokens. Write prices default to 1.25x and 2x input, c
 }
 ```
 
+## Guard
+
+`sidechain guard install` adds hooks to Claude Code's `~/.claude/settings.json`:
+
+- **Output filter**, on by default. When a test, build, install or lint command (pytest, npm test, cargo build, pip install, eslint and so on) prints more than 2,000 characters, the agent gets the head, the tail and every error or warning line with a little context around it. The full output is saved under `~/.sidechain/out/`, and the trimmed version ends with its path, so the agent can still read the rest. Everything else passes through untouched, including your own scripts and anything that prints files (`cat`, `git diff`).
+- **Subagent routing**, opt-in with `--route sonnet`. When the main conversation runs on Opus or Fable and starts a general-purpose subagent without choosing a model, that subagent runs on Sonnet. Forks, subagents that already have a model, and every call in auto mode are left alone.
+
+```sh
+sidechain guard install                  # output filter
+sidechain guard install --route sonnet   # plus subagent routing
+sidechain guard status
+sidechain guard uninstall
+```
+
+`--scope project` writes `.claude/settings.json` in the current repo instead, and `--scope local` writes `.claude/settings.local.json`. `--dry-run` prints the result without writing it. Your own settings and hooks are kept, and the first install leaves a backup next to the file. Restart Claude Code sessions after installing.
+
+Each trimmed output and routed subagent is logged to `~/.sidechain/guard.jsonl`. `sidechain audit` matches that log to your sessions and reports what the guard actually saved, priced over each output's real lifetime in context.
+
+The hook runs with the Python that ran the install, so install sidechain with pip (or pipx) first. It adds about 0.1 s per shell command. If it fails, the output passes through unchanged and the error goes to `~/.sidechain/errors.log`.
+
 ## How the numbers are computed
 
 **Requests.** Each billed model call is priced from its `usage` block at that model's list price (see [`pricing.py`](src/sidechain/pricing.py), as of 2026-11-03): uncached input, cache writes by TTL, cache reads, output, and web search requests. Claude Code splits one response over several log lines; they are counted once. Dollars are API list prices. On a Pro or Max plan you don't pay them, but they're a good proxy for how fast you use up your limits.
@@ -117,26 +137,27 @@ Prices are USD per million tokens. Write prices default to 1.25x and 2x input, c
 |---|---|---|
 | Stub re-reads | a file read again unchanged in the same context window becomes a one-line stub | exact |
 | Stub repeated calls | same tool, same input, same output | exact |
-| Filter noisy output | command output (never file dumps like `cat` or `git diff`) keeps the head, the tail and every error or warning line with context; repeats collapse, colour codes go | exact |
+| Filter test, build and install output | the guard's output filter, same rule: output over 2,000 characters keeps the head, the tail and every error or warning line; repeats collapse, colour codes go | exact |
 | Auto-repair failed edits | everything a failed edit cost, as an upper bound | upper bound |
 | Terse prose | assistant prose 50% shorter, as caveman-style prompts aim for | estimate |
-| Subagents on Sonnet 5.5 | Opus and Fable subagent calls repriced at Sonnet 5.5 with the same tokens | estimate |
+| General-purpose subagents on Sonnet | the guard's routing: those subagents' Opus and Fable calls repriced at Sonnet 5.5 with the same tokens | estimate |
 
 The combined figure counts each piece of content once, at its largest cut.
 
 ## Privacy
 
-Everything runs locally. Sidechain reads usage numbers, tool names and inputs, and the size and hash of each tool output. It keeps command output in memory only for the filter replay, and writes nothing to disk.
+Everything runs locally. `audit` reads usage numbers, tool names and inputs, and the size and hash of each tool output; it keeps command output in memory only for the filter replay and writes nothing. `guard` saves the full output of each command it trims under `~/.sidechain/out/`, deleted after 14 days, and logs sizes and ids, never content, to `~/.sidechain/guard.jsonl`.
 
 ## Roadmap
 
-- **v0.2 `sidechain guard`**: Claude Code hooks that apply the savers live. Stub unchanged re-reads and repeated calls, filter noisy output before it enters the context, route exploration subagents to a cheaper model. Insert less, never delete, so the cache survives.
-- **v0.3 adaptive**: per repo, keep only the savers that lower cost per verified task, and roll back any that lower the verified rate.
+- **v0.3 adaptive**: per repo, keep each saver only while it lowers cost per verified task, and roll back any that lower the verified rate.
+- A plan view: usage against Pro and Max limits as well as API dollars.
 - Logs from other agents.
 
 ## Limitations
 
-- The replay is first-order. Leaner context can change what the agent does next, for better or worse; v0.2 measures that for real.
+- The replay is first-order. Leaner context can change what the agent does next, for better or worse. The guard measures the savings for real, but its effect on quality isn't measured yet; that's v0.3.
+- Routing relies on Claude Code honouring a hook's change to the subagent's model. The hooks docs don't promise this, so check `sidechain audit` after a session: routed subagents show up under their model.
 - Verification is a heuristic built from test commands, commits and your next prompt.
 - Per-item token counts are estimates. The totals are exact.
 - Claude Code only, for now.
