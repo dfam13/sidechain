@@ -24,8 +24,10 @@ _MODEL = re.compile(r'"model"\s*:\s*"(claude-[^"]+)"')
 SAVERS = ("filter", "route", "return")
 RETURN_MIN_CARRIED = 40_000
 RETURN_MIN_SAVING = 0.30
-RETURN_SKIP = re.compile(r"^(/|<|\[|\(|I hit my usage limit|This session is being continued|Another Claude session"
-                         r"|Scheduled (start|resume)|(Check-in|Reminder) the user asked)")
+RETURN_SKIP = re.compile(
+    r"^(/[A-Za-z][\w:.-]*(\s|$)|<(command-|local-command|task-notification|system-reminder|agent-message|side-sessions)"
+    r"|\[(Request interrupted|Image|Usage limit|Earlier usage)|\(Re-invocation|I hit my usage limit"
+    r"|This session is being continued|Another Claude session|Scheduled (start|resume)|(Check-in|Reminder) the user asked)")
 TAIL_BYTES = 262_144
 
 
@@ -241,8 +243,8 @@ def _usage_record(line: str) -> Optional[dict]:
         rec = json.loads(line)
     except ValueError:
         return None
-    msg = rec.get("message") or {}
-    if rec.get("type") == "assistant" and msg.get("usage") and msg.get("model") not in (None, "<synthetic>") \
+    msg = rec.get("message") if isinstance(rec, dict) else None
+    if isinstance(msg, dict) and rec.get("type") == "assistant" and isinstance(msg.get("usage"), dict) and msg.get("model") not in (None, "<synthetic>") \
             and not rec.get("isSidechain"):
         return rec
     return None
@@ -254,10 +256,18 @@ def _tail_records(path: str) -> List[dict]:
             fh.seek(0, os.SEEK_END)
             start = max(0, fh.tell() - TAIL_BYTES)
             fh.seek(start)
-            lines = fh.read().decode("utf-8", "replace").splitlines()
+            lines = fh.read().decode("utf-8", "replace").split("\n")
     except OSError:
         return []
-    return [r for r in map(_usage_record, lines[1:] if start else lines) if r]
+    out, compacted = [], False
+    for line in lines[1:] if start else lines:
+        rec = _usage_record(line)
+        if rec:
+            out.append(rec)
+            compacted = False
+        elif '"compact_boundary"' in line:
+            compacted = True
+    return [] if compacted else out
 
 
 def _first_record(path: str, limit: int = 16 * 1024 * 1024) -> Optional[dict]:
@@ -298,7 +308,7 @@ def return_check(event: dict, now: Optional[float] = None) -> Optional[dict]:
     then = _seconds(last.get("timestamp") or "")
     if then is None:
         return None
-    usages = [parse_usage(r["message"]["usage"]) for r in tail[-5:]]
+    usages = [parse_usage(r["message"]["usage"]) for r in tail]
     ttl = 3600 if any(u.write_1h for u in usages) else 300
     gap = (now or time.time()) - then
     if gap < ttl + 60:
@@ -308,14 +318,17 @@ def return_check(event: dict, now: Optional[float] = None) -> Optional[dict]:
         return None
     u = usages[-1]
     context = u.prompt + u.output
-    fresh = parse_usage(first["message"]["usage"]).prompt
+    head = parse_usage(first["message"]["usage"])
+    fresh, shared = head.prompt, head.read
     carried = context - fresh
     price = PriceBook().lookup(last["message"]["model"])
     if price is None or carried < RETURN_MIN_CARRIED:
         return None
     p = price.for_prompt(context)
     rate = (p.write_1h if ttl == 3600 else p.write_5m) / 1e6
-    rewrite, start_fresh = context * rate, fresh * rate
+    read = p.cache_read / 1e6
+    rewrite = (context - shared) * rate + shared * read
+    start_fresh = (fresh - shared) * rate + shared * read
     if rewrite - start_fresh < RETURN_MIN_SAVING:
         return None
     return {"gap": gap, "context": context, "fresh": fresh, "carried": carried, "rewrite": rewrite,
