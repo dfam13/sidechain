@@ -13,7 +13,10 @@ IMAGE_CHARS = 6000
 KEEP_TEXT_TOOLS = {"Bash", "PowerShell"}
 KEEP_TEXT_MIN = 1500
 NOT_HUMAN = ("<local-command", "<command-name>", "<command-message>", "[Request interrupted",
-             "<system-reminder>", "[Image", "<task-notification", "[Usage limit", "[Earlier usage")
+             "<system-reminder>", "[Image", "<task-notification", "[Usage limit", "[Earlier usage",
+             "I hit my usage limit while you were working")
+LIMIT_HIT = "[Usage limit reached"
+LIMIT_RESET = "I hit my usage limit while you were working"
 
 
 def default_root() -> Path:
@@ -106,6 +109,7 @@ class _Builder:
         self.pending: List[Item] = []
         self.calls: Dict[str, ToolCall] = {}
         self.compact_next = False
+        self.limit_open = False
 
     def assistant(self, rec: dict) -> None:
         msg = rec.get("message") or {}
@@ -164,6 +168,7 @@ class _Builder:
                 self._tool_result(b, tur)
             elif bt == "text":
                 text = b.get("text") or ""
+                self._limit(text, rec.get("timestamp") or "")
                 human = kind == "human" or (kind is None and not rec.get("isMeta") and not rec.get("isSidechain")
                                             and not text.lstrip().startswith(NOT_HUMAN))
                 if human:
@@ -175,6 +180,18 @@ class _Builder:
             elif bt == "image":
                 self.pending.append(Item(kind="prompt" if kind == "human" else "injected",
                                          label="images", chars=IMAGE_CHARS))
+
+    def _limit(self, text: str, ts: str) -> None:
+        head = text.lstrip()
+        if head.startswith(LIMIT_HIT) and ts:
+            self.t.limit_hits.append(ts)
+            self.limit_open = True
+        elif head.startswith(LIMIT_RESET):
+            if ts:
+                self.t.limit_resets.append(ts)
+            if not self.limit_open and self.t.requests and self.t.requests[-1].timestamp:
+                self.t.limit_hits.append(self.t.requests[-1].timestamp)
+            self.limit_open = False
 
     def _tool_result(self, b: dict, tur) -> None:
         call = self.calls.get(b.get("tool_use_id") or "")

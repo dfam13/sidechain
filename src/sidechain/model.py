@@ -96,6 +96,8 @@ class Thread:
     items: List[Item] = field(default_factory=list)
     segment_starts: List[int] = field(default_factory=list)
     prompts: List[Tuple[int, str]] = field(default_factory=list)
+    limit_hits: List[str] = field(default_factory=list)
+    limit_resets: List[str] = field(default_factory=list)
     base_cost: float = 0.0
     residual_cost: float = 0.0
 
