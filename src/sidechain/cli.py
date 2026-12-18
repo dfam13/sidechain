@@ -10,11 +10,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import __version__
-from .claude_code import default_root, find_logs, read_session_files
-from .ledger import price_sessions
-from .policies import replay
-from .pricing import PriceBook
-from .report import render, summarize
 
 
 def parse_since(value: str) -> str:
@@ -38,6 +33,13 @@ def _use_color(no_color: bool) -> bool:
 
 
 def audit(args) -> int:
+    from .claude_code import default_root, find_logs, read_session_files
+    from .guard import read_events
+    from .ledger import price_sessions
+    from .policies import guard_savings, replay
+    from .pricing import PriceBook
+    from .report import render, summarize
+
     root = Path(args.root).expanduser() if args.root else default_root()
     if not root.exists():
         print(f"no Claude Code logs at {root} (use --root)", file=sys.stderr)
@@ -60,7 +62,8 @@ def audit(args) -> int:
     book = PriceBook.from_file(args.pricing)
     price_sessions(sessions, book)
     policies, combined = replay(sessions, book)
-    summary = summarize(sessions, book, policies, combined, top=args.top, redact=args.redact)
+    guard = guard_savings(sessions, read_events(), book)
+    summary = summarize(sessions, book, policies, combined, top=args.top, redact=args.redact, guard=guard)
     print(f"done in {time.time() - started:.1f}s", file=sys.stderr)
     if args.json:
         print(json.dumps(summary, indent=2))
@@ -69,10 +72,54 @@ def audit(args) -> int:
     return 0
 
 
+def guard_cmd(args) -> int:
+    from .guard import home, read_events
+    from .install import install, installed, settings_path, uninstall
+
+    if args.action == "status":
+        for scope in ("user", "project", "local"):
+            path = settings_path(scope)
+            hooks = installed(path)
+            print(f"{scope:8s} {path}: " + ("; ".join(hooks) if hooks else "not installed"))
+        events = read_events()
+        filtered = [e for e in events if e.get("action") == "filter"]
+        routed = [e for e in events if e.get("action") == "route"]
+        cut = sum(e.get("before", 0) - e.get("after", 0) for e in filtered)
+        print(f"log      {home() / 'guard.jsonl'}: {len(filtered)} outputs trimmed ({cut:,} chars), "
+              f"{len(routed)} subagents routed")
+        if (home() / "errors.log").exists():
+            print(f"errors   {home() / 'errors.log'}")
+        return 0
+
+    path = settings_path(args.scope)
+    if args.action == "install":
+        types = tuple(t.strip() for t in args.route_types.split(",") if t.strip())
+        settings = install(path, args.route, types, dry_run=args.dry_run)
+        if args.dry_run:
+            print(json.dumps({"hooks": settings.get("hooks", {})}, indent=2))
+            return 0
+        print(f"installed in {path}")
+        for line in installed(path):
+            print(f"  {line}")
+        print("restart Claude Code sessions to pick it up; `sidechain guard uninstall` removes it")
+        return 0
+    changed = uninstall(path, dry_run=args.dry_run)
+    print(("removed from " if changed else "nothing to remove in ") + str(path))
+    return 0
+
+
+def hook_cmd(args) -> int:
+    from .guard import ROUTE_TYPES, run_hook
+
+    types = tuple(t for t in (args.route_types or "").split(",") if t) or ROUTE_TYPES
+    return run_hook(args.event, route_to=args.route, route_types=types)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sidechain", description="Cost per verified task for your coding agent.")
     parser.add_argument("--version", action="version", version=f"sidechain {__version__}")
     sub = parser.add_subparsers(dest="command")
+
     a = sub.add_parser("audit", help="price your Claude Code history and replay what each saver would have saved")
     a.add_argument("--root", help="Claude Code projects folder (default: ~/.claude/projects)")
     a.add_argument("--since", help="only sessions active since 30d, 12h, 2w or a date like 2026-11-01")
@@ -83,13 +130,29 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--json", action="store_true", help="print JSON instead of the report")
     a.add_argument("--redact", action="store_true", help="hash commands, paths and titles")
     a.add_argument("--no-color", action="store_true")
+    a.set_defaults(func=audit)
+
+    g = sub.add_parser("guard", help="install hooks that apply the savers live in Claude Code")
+    g.add_argument("action", choices=["install", "uninstall", "status"])
+    g.add_argument("--scope", choices=["user", "project", "local"], default="user",
+                   help="user: ~/.claude/settings.json, project: .claude/settings.json, "
+                        "local: .claude/settings.local.json")
+    g.add_argument("--route", metavar="MODEL", help="route subagents to this model alias, e.g. sonnet")
+    g.add_argument("--route-types", default="general-purpose", help="subagent types to route, comma separated")
+    g.add_argument("--dry-run", action="store_true", help="print the result without writing")
+    g.set_defaults(func=guard_cmd)
+
+    h = sub.add_parser("hook", help=argparse.SUPPRESS)
+    h.add_argument("event", choices=["pre-tool-use", "post-tool-use"])
+    h.add_argument("--route")
+    h.add_argument("--route-types")
+    h.set_defaults(func=hook_cmd)
     return parser
 
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    parser = build_parser()
     if not argv or argv[0].startswith("-") and argv[0] not in ("-h", "--help", "--version"):
         argv = ["audit"] + argv
-    args = parser.parse_args(argv)
-    return audit(args)
+    args = build_parser().parse_args(argv)
+    return args.func(args)
