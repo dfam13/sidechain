@@ -1,0 +1,173 @@
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fixtures import Log, load
+from sidechain import guard
+from sidechain.install import install, installed, uninstall
+from sidechain.policies import guard_savings
+
+SRC = str(Path(__file__).resolve().parents[1] / "src")
+
+
+def noisy(n=300):
+    lines = [f"tests/test_mod.py::test_case_{i} PASSED" for i in range(n)]
+    lines[n // 2] = "tests/test_mod.py::test_broken FAILED - AssertionError: 1 != 2"
+    return "\n".join(lines)
+
+
+class GuardTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.env = mock.patch.dict(os.environ, {"SIDECHAIN_HOME": str(self.home)})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def bash(self, command, stdout, stderr=""):
+        return {"session_id": "s1", "tool_use_id": "t1", "tool_name": "Bash",
+                "tool_input": {"command": command, "description": "run"},
+                "tool_response": {"stdout": stdout, "stderr": stderr, "interrupted": False, "isImage": False}}
+
+    def test_trims_test_output_and_keeps_it_on_disk(self):
+        out = guard.post_tool_use(self.bash("cd app && python -m pytest -v", noisy()))
+        updated = out["hookSpecificOutput"]["updatedToolOutput"]
+        self.assertEqual(set(updated), {"stdout", "stderr", "interrupted", "isImage"})
+        self.assertIn("test_broken FAILED", updated["stdout"])
+        self.assertLess(len(updated["stdout"]), len(noisy()) / 3)
+        saved = next((self.home / "out" / "s1").glob("t1.txt"))
+        self.assertIn(str(saved), updated["stdout"])
+        self.assertTrue("test_case_151 PASSED" in saved.read_text(encoding="utf-8"))
+        event = guard.read_events()[0]
+        self.assertEqual(event["action"], "filter")
+        self.assertGreater(event["before"], event["after"])
+
+    def test_leaves_other_commands_alone(self):
+        self.assertIsNone(guard.post_tool_use(self.bash("python scripts/report.py --json", noisy())))
+        self.assertIsNone(guard.post_tool_use(self.bash("cat build.log && make", noisy())))
+        self.assertIsNone(guard.post_tool_use(self.bash("pytest", "3 passed")))
+        self.assertEqual(guard.read_events(), [])
+
+    def test_string_response(self):
+        event = self.bash("npm test", "")
+        event["tool_response"] = noisy()
+        updated = guard.post_tool_use(event)["hookSpecificOutput"]["updatedToolOutput"]
+        self.assertIsInstance(updated, str)
+        self.assertIn("test_broken FAILED", updated)
+
+    def transcript(self, model):
+        path = self.home / "t.jsonl"
+        path.write_text(json.dumps({"type": "assistant", "message": {"model": model}}) + "\n", encoding="utf-8")
+        return str(path)
+
+    def agent(self, model="claude-opus-5-5", **inp):
+        return {"session_id": "s1", "tool_use_id": "t9", "tool_name": "Agent", "permission_mode": "default",
+                "transcript_path": self.transcript(model),
+                "tool_input": {"prompt": "dig", "description": "research", **inp}}
+
+    def test_routes_general_purpose_from_opus(self):
+        out = guard.pre_tool_use(self.agent(subagent_type="general-purpose"), "sonnet")
+        updated = out["hookSpecificOutput"]["updatedInput"]
+        self.assertEqual(updated, {"prompt": "dig", "description": "research",
+                                   "subagent_type": "general-purpose", "model": "sonnet"})
+        self.assertNotIn("permissionDecision", out["hookSpecificOutput"])
+        self.assertEqual(guard.read_events()[0]["from"], "claude-opus-5-5")
+
+    def test_does_not_route(self):
+        self.assertIsNone(guard.pre_tool_use(self.agent(subagent_type="general-purpose"), None))
+        self.assertIsNone(guard.pre_tool_use(self.agent(model="opus"), "sonnet"))
+        self.assertIsNone(guard.pre_tool_use(self.agent(subagent_type="fork"), "sonnet"))
+        self.assertIsNone(guard.pre_tool_use(self.agent("claude-sonnet-5-5"), "sonnet"))
+        auto = self.agent()
+        auto["permission_mode"] = "auto"
+        self.assertIsNone(guard.pre_tool_use(auto, "sonnet"))
+
+    def test_run_hook_never_fails(self):
+        out = io.StringIO()
+        self.assertEqual(guard.run_hook("post-tool-use", stdin=io.StringIO("not json"), stdout=out), 0)
+        self.assertEqual(out.getvalue(), "")
+        self.assertTrue((self.home / "errors.log").exists())
+
+    def test_hook_process(self):
+        env = {**os.environ, "PYTHONPATH": SRC, "SIDECHAIN_HOME": str(self.home)}
+        payload = json.dumps(self.bash("cargo test", noisy()))
+        proc = subprocess.run([sys.executable, "-m", "sidechain", "hook", "post-tool-use"], input=payload.encode(),
+                              capture_output=True, env=env, timeout=60)
+        self.assertEqual(proc.returncode, 0)
+        result = json.loads(proc.stdout)
+        self.assertEqual(result["hookSpecificOutput"]["hookEventName"], "PostToolUse")
+
+
+class InstallTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "settings.json"
+        self.mine = {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo mine"}]}
+        self.path.write_text(json.dumps({"model": "opus", "hooks": {"PostToolUse": [self.mine]}}), encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def settings(self):
+        return json.loads(self.path.read_text(encoding="utf-8"))
+
+    def test_install_keeps_existing_settings(self):
+        install(self.path, route_to="sonnet")
+        s = self.settings()
+        self.assertEqual(s["model"], "opus")
+        self.assertIn(self.mine, s["hooks"]["PostToolUse"])
+        self.assertEqual(len(installed(self.path)), 2)
+        self.assertTrue(self.path.with_name("settings.json.sidechain-backup").exists())
+
+    def test_install_twice_is_idempotent(self):
+        install(self.path)
+        install(self.path)
+        self.assertEqual(len(installed(self.path)), 1)
+        self.assertEqual(len(self.settings()["hooks"]["PostToolUse"]), 2)
+
+    def test_uninstall_leaves_user_hooks(self):
+        install(self.path, route_to="sonnet")
+        self.assertTrue(uninstall(self.path))
+        self.assertEqual(self.settings(), {"model": "opus", "hooks": {"PostToolUse": [self.mine]}})
+        self.assertFalse(uninstall(self.path))
+
+    def test_dry_run_writes_nothing(self):
+        before = self.path.read_text(encoding="utf-8")
+        settings = install(self.path, route_to="sonnet", dry_run=True)
+        self.assertIn("PreToolUse", settings["hooks"])
+        self.assertEqual(self.path.read_text(encoding="utf-8"), before)
+
+
+class MeasuredSavingsTest(unittest.TestCase):
+    def test_savings_from_guard_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log = Log().prompt("test it")
+            log.reply("m1", tools=[("t1", "Bash", {"command": "pytest"}), ("t2", "Agent", {"prompt": "x"})],
+                      w5=1000, out=10)
+            log.result("t1", "trimmed output " * 20).result("t2", "done", agent_id="a1")
+            log.reply("m2", read=1000, w5=100, out=10).reply("m3", read=1100, w5=10, out=10)
+            log.write(root / "proj" / "s1.jsonl")
+            Log(agent="a1").reply("x1", model="claude-sonnet-5-5", w5=10_000, out=1000).write(
+                root / "proj" / "s1" / "subagents" / "agent-a1.jsonl")
+            sessions, book = load(root)
+            events = [{"action": "filter", "tool_use_id": "t1", "before": 36_000, "after": 3_600},
+                      {"action": "route", "tool_use_id": "t2", "from": "claude-opus-5-5", "to": "sonnet"},
+                      {"action": "filter", "tool_use_id": "elsewhere", "before": 9_000, "after": 10}]
+            g = guard_savings(sessions.values(), events, book)
+        self.assertEqual(g["filtered"]["count"], 1)
+        self.assertGreater(g["filtered"]["saved"], 9000 * 5 / 1e6)
+        self.assertAlmostEqual(g["routed"]["saved"], (10_000 * 5 + 1000 * 20 - 10_000 * 2.5 - 1000 * 10) / 1e6)
+
+
+if __name__ == "__main__":
+    unittest.main()
