@@ -105,6 +105,28 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
         self.assertTrue((self.home / "errors.log").exists())
 
+    def hook(self, name, event, *args):
+        out = io.StringIO()
+        self.assertEqual(guard.run_hook(name, *args, stdin=io.StringIO(json.dumps(event)), stdout=out), 0)
+        return out.getvalue()
+
+    def test_repo_can_turn_the_filter_off(self):
+        event = {**self.bash("pytest", noisy()), "cwd": str(self.home / "repo" / "sub")}
+        guard.set_saver("filter", False, str(self.home / "repo"))
+        self.assertEqual(self.hook("post-tool-use", event), "")
+        self.assertEqual(guard.read_markers()["s1"]["savers"]["filter"], False)
+        guard.set_saver("filter", True, str(self.home / "repo"))
+        self.assertEqual(guard.load_config(), {"projects": {}})
+        other = {**event, "session_id": "s2", "cwd": str(self.home / "repo2")}
+        self.assertIn("updatedToolOutput", self.hook("post-tool-use", other))
+
+    def test_session_start_marks_and_prints_nothing(self):
+        event = {"session_id": "s9", "cwd": str(self.home), "hook_event_name": "SessionStart", "source": "startup"}
+        self.assertEqual(self.hook("session-start", event, "sonnet"), "")
+        self.hook("session-start", event, None)
+        marker = guard.read_markers()["s9"]
+        self.assertEqual(marker["savers"], {"filter": True, "route": "sonnet"})
+
     def test_hook_process(self):
         env = {**os.environ, "PYTHONPATH": SRC, "SIDECHAIN_HOME": str(self.home)}
         payload = json.dumps(self.bash("cargo test", noisy()))
@@ -134,13 +156,13 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(s["model"], "opus")
         self.assertIn(self.mine, s["hooks"]["PostToolUse"])
         self.assertEqual(s["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"})
-        self.assertEqual(len(installed(self.path)), 3)
+        self.assertEqual(len(installed(self.path)), 4)
         self.assertTrue(self.path.with_name("settings.json.sidechain-backup").exists())
 
     def test_install_twice_is_idempotent(self):
         install(self.path)
         install(self.path)
-        self.assertEqual(len(installed(self.path)), 1)
+        self.assertEqual(len(installed(self.path)), 2)
         self.assertEqual(len(self.settings()["hooks"]["PostToolUse"]), 2)
 
     def test_uninstall_leaves_user_hooks(self):

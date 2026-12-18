@@ -7,7 +7,7 @@ import sys
 import time
 import traceback
 from pathlib import Path
-from typing import Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional
 
 from .filters import filter_output, should_filter
 from .pricing import normalize_model
@@ -20,6 +20,7 @@ ROUTE_FROM = ("claude-opus", "claude-fable", "claude-mythos")
 ROUTE_TYPES = ("general-purpose",)
 KEEP_DAYS = 14
 _MODEL = re.compile(r'"model"\s*:\s*"(claude-[^"]+)"')
+SAVERS = ("filter", "route")
 
 
 def home() -> Path:
@@ -46,6 +47,84 @@ def read_events(path: Optional[Path] = None) -> List[dict]:
             except ValueError:
                 continue
     return events
+
+
+def _key(path) -> str:
+    return os.path.normcase(os.path.abspath(str(path))).rstrip("\\/")
+
+
+def load_config() -> dict:
+    try:
+        cfg = json.loads((home() / "config.json").read_text(encoding="utf-8"))
+        return cfg if isinstance(cfg, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def project_config(cwd: Optional[str], cfg: Optional[dict] = None) -> dict:
+    projects = (load_config() if cfg is None else cfg).get("projects") or {}
+    if not cwd or not projects:
+        return {}
+    here, best = _key(cwd), None
+    for p in projects:
+        k = _key(p)
+        if (here == k or here.startswith(k + os.sep)) and (best is None or len(k) > len(_key(best))):
+            best = p
+    return projects.get(best) or {} if best else {}
+
+
+def saver_on(name: str, cwd: Optional[str]) -> bool:
+    return project_config(cwd).get(name, True) is not False
+
+
+def set_saver(name: str, on: bool, project: str) -> dict:
+    cfg = load_config()
+    projects = cfg.setdefault("projects", {})
+    key = _key(project)
+    entry = projects.setdefault(key, {})
+    if on:
+        entry.pop(name, None)
+    else:
+        entry[name] = False
+    if not entry:
+        del projects[key]
+    path = home() / "config.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    return cfg
+
+
+def mark_session(event: dict, savers: Dict[str, object]) -> None:
+    sid = event.get("session_id")
+    if not sid:
+        return
+    path = home() / "sessions" / (re.sub(r"[^\w.-]", "_", str(sid)) + ".json")
+    have = {}
+    if path.exists():
+        try:
+            have = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            have = {}
+        if all(k in (have.get("savers") or {}) for k in savers):
+            return
+    have.setdefault("session_id", sid)
+    have.setdefault("cwd", event.get("cwd"))
+    have.setdefault("ts", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    have["savers"] = {**savers, **(have.get("savers") or {})}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(have), encoding="utf-8")
+
+
+def read_markers() -> Dict[str, dict]:
+    out = {}
+    for f in (home() / "sessions").glob("*.json"):
+        try:
+            m = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(m, dict) and m.get("session_id"):
+            out[str(m["session_id"])] = m
+    return out
 
 
 def _prune(folder: Path) -> None:
@@ -156,10 +235,14 @@ def run_hook(name: str, route_to: Optional[str] = None, route_types: Iterable[st
     try:
         raw = stdin.buffer.read().decode("utf-8", "replace") if hasattr(stdin, "buffer") else stdin.read()
         event = json.loads(raw)
-        if name == "post-tool-use":
+        cwd = event.get("cwd")
+        filter_on = saver_on("filter", cwd)
+        route = route_to if route_to and (via == "env" or saver_on("route", cwd)) else None
+        mark_session(event, {"filter": filter_on, "route": route})
+        if name == "post-tool-use" and filter_on:
             result = post_tool_use(event)
         elif name == "pre-tool-use":
-            result = pre_tool_use(event, route_to, route_types, via)
+            result = pre_tool_use(event, route, route_types, via)
         else:
             result = None
         if result:

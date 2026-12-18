@@ -32,9 +32,19 @@ def _redact(s: str, on: bool) -> str:
     return "#" + hashlib.sha1(s.encode("utf-8", "replace")).hexdigest()[:8]
 
 
+def _redact_projects(compare, redact: bool):
+    if not compare or not redact:
+        return compare
+    return {**compare, "projects": [{**p, "project": _redact(p["project"], True)} for p in compare["projects"]]}
+
+
+def _pct(x: float) -> str:
+    return f"{x * 100:+.0f}%"
+
+
 def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyResult],
               combined: PolicyResult, top: int = 8, redact: bool = False, guard: dict = None,
-              limits: dict = None) -> dict:
+              limits: dict = None, compare: dict = None) -> dict:
     parts: Dict[str, float] = defaultdict(float)
     background: Dict[str, float] = defaultdict(float)
     models: Dict[str, float] = defaultdict(float)
@@ -119,6 +129,7 @@ def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyRes
         "replay_combined": {"saved": combined.saved, "share": combined.saved / total if total else 0.0},
         "guard": guard,
         "limits": limits,
+        "compare": _redact_projects(compare, redact),
         "claude_code_reported": {
             "sessions": len(reported),
             "claude_code": sum(s.reported_cost for s in reported),
@@ -237,6 +248,31 @@ def render(r: dict, color: bool = True) -> str:
             ran = ", ".join(f"{n} on {m}" for m, n in sorted(rt.get("ran_on", {}).items(), key=lambda kv: -kv[1]))
             if ran:
                 out.append(dim(f"    ran: {ran}"))
+
+    cmp = r.get("compare")
+    if cmp:
+        out.append("")
+        on, off = cmp["on"], cmp["off"]
+        if not cmp["ready"]:
+            heading("GUARD ON VS OFF", f"guard on in {on['sessions']} sessions so far")
+            out.append(dim(f"  a comparison needs {cmp['min_sessions']} sessions with code changes on each side"))
+        else:
+            heading("GUARD ON VS OFF", "your sessions with the guard on against the rest")
+            out.append(dim(f"  {'':<12}{'sessions':>9}{'code tasks':>12}{'verified':>10}{'per verified task':>19}"))
+            for name, g in (("guard on", on), ("guard off", off)):
+                rate = f"{g['rate'] * 100:.0f}%" if g["rate"] is not None else "-"
+                per = money(g["per_verified"]) if g["per_verified"] else "-"
+                out.append(f"  {name:<12}{g['sessions']:>9}{g['code']:>12}{rate:>10}{per:>19}")
+            if cmp["diff"] is not None:
+                rng = (f" (90% range {_pct(cmp['interval'][0])} to {_pct(cmp['interval'][1])})"
+                       if cmp["interval"] else "")
+                rate = (f", verified rate {cmp['rate_diff'] * 100:+.0f} points" if cmp["rate_diff"] is not None else "")
+                out.append(f"  per verified task {bold(_pct(cmp['diff']))}{rng}{rate}: {bold(cmp['verdict'])}")
+            for p in cmp["projects"]:
+                if p["ready"] and p["diff"] is not None:
+                    name = p["project"].replace("\\", "/").rstrip("/").split("/")[-1]
+                    out.append(f"    {name[:30]:<30} {_pct(p['diff']):>6}  {p['verdict']}")
+            out.append(dim("  Sessions differ in more than the guard, so read this as a trend, not proof."))
 
     lim = r.get("limits")
     if lim:

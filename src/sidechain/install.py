@@ -38,10 +38,11 @@ def _arg(args: List[str], flag: str) -> Optional[str]:
 
 
 def hook_groups(route_to: Optional[str] = None, route_types=ROUTE_TYPES, via: str = "env") -> dict:
-    groups = {"PostToolUse": [{"matcher": "^(Bash|PowerShell)$", "hooks": [_handler(["post-tool-use"])]}]}
+    route = ["--route", route_to, "--route-types", ",".join(route_types), "--route-via", via] if route_to else []
+    groups = {"PostToolUse": [{"matcher": "^(Bash|PowerShell)$", "hooks": [_handler(["post-tool-use", *route])]}],
+              "SessionStart": [{"hooks": [_handler(["session-start", *route])]}]}
     if route_to:
-        args = ["pre-tool-use", "--route", route_to, "--route-types", ",".join(route_types), "--route-via", via]
-        groups["PreToolUse"] = [{"matcher": "^(Agent|Task)$", "hooks": [_handler(args)]}]
+        groups["PreToolUse"] = [{"matcher": "^(Agent|Task)$", "hooks": [_handler(["pre-tool-use", *route])]}]
     return groups
 
 
