@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,6 +8,8 @@ version = "0.1.0"
 description = "Cut what your coding agent costs per finished task, with cache-exact accounting and a replay of your own history."
 readme = "README.md"
 requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [{ name = "dfam13" }]
 dependencies = []
 keywords = ["claude-code", "llm", "tokens", "cost", "prompt-caching", "agents"]

@@ -149,3 +149,7 @@ cd sidechain
 python -m unittest discover -s tests
 python -m sidechain audit
 ```
+
+## License
+
+[Apache-2.0](LICENSE)
