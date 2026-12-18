@@ -135,7 +135,7 @@ def guard_savings(sessions: Iterable[Session], events: List[dict], book: PriceBo
                     if c.agent_id in threads:
                         spawned[c.id] = threads[c.agent_id]
     filtered = {"count": 0, "chars": 0, "saved": 0.0}
-    routed = {"count": 0, "saved": 0.0}
+    routed = {"count": 0, "saved": 0.0, "ran_on": {}}
     for e in events:
         tid = e.get("tool_use_id")
         if e.get("action") == "filter" and tid in items:
@@ -151,4 +151,7 @@ def guard_savings(sessions: Iterable[Session], events: List[dict], book: PriceBo
             would = sum(sum(cost_parts(price, q.usage).values()) for q in thread.requests)
             routed["count"] += 1
             routed["saved"] += would - thread.cost
+            models = [normalize_model(q.model) for q in thread.requests]
+            ran = max(set(models), key=models.count) if models else "?"
+            routed["ran_on"][ran] = routed["ran_on"].get(ran, 0) + 1
     return {"filtered": filtered, "routed": routed}

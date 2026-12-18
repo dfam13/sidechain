@@ -232,6 +232,9 @@ def render(r: dict, color: bool = True) -> str:
                        f"{'':<18}{green(money(f['saved']).rjust(12))}")
         if rt["count"]:
             out.append(f"  routed {rt['count']} subagents to a cheaper model{'':<16}{green(money(rt['saved']).rjust(12))}")
+            ran = ", ".join(f"{n} on {m}" for m, n in sorted(rt.get("ran_on", {}).items(), key=lambda kv: -kv[1]))
+            if ran:
+                out.append(dim(f"    ran: {ran}"))
 
     notes = []
     cc = r.get("claude_code_reported")
