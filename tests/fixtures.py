@@ -1,5 +1,6 @@
 import json
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -22,11 +23,21 @@ class Log:
         self.session, self.agent, self.cwd = session, agent, cwd
         self.records = []
         self._tick = 0
+        self._now = None
+
+    def at(self, iso):
+        self._now = datetime.fromisoformat(iso)
+        self._tick = 0
+        return self
+
+    def _stamp(self):
+        if self._now:
+            return (self._now + timedelta(seconds=self._tick)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return f"2026-12-01T10:{self._tick // 60:02d}:{self._tick % 60:02d}Z"
 
     def _base(self, kind):
         self._tick += 1
-        rec = {"type": kind, "sessionId": self.session, "cwd": self.cwd,
-               "timestamp": f"2026-12-01T10:{self._tick // 60:02d}:{self._tick % 60:02d}Z",
+        rec = {"type": kind, "sessionId": self.session, "cwd": self.cwd, "timestamp": self._stamp(),
                "isSidechain": self.agent is not None}
         if self.agent:
             rec["agentId"] = self.agent
@@ -37,6 +48,13 @@ class Log:
         rec = self._base("user")
         rec["origin"] = {"kind": "human"}
         rec["message"] = {"role": "user", "content": text}
+        return self
+
+    def note(self, text, meta=False):
+        rec = self._base("user")
+        rec["message"] = {"role": "user", "content": text}
+        if meta:
+            rec["isMeta"] = True
         return self
 
     def reply(self, msg_id, model="claude-opus-5-5", text="", tools=(), **u):

@@ -36,6 +36,7 @@ def audit(args) -> int:
     from .claude_code import default_root, find_logs, read_session_files
     from .guard import read_events
     from .ledger import price_sessions
+    from .limits import plan_limits
     from .policies import guard_savings, replay
     from .pricing import PriceBook
     from .report import render, summarize
@@ -63,7 +64,10 @@ def audit(args) -> int:
     price_sessions(sessions, book)
     policies, combined = replay(sessions, book)
     guard = guard_savings(sessions, read_events(), book)
-    summary = summarize(sessions, book, policies, combined, top=args.top, redact=args.redact, guard=guard)
+    total = sum(s.total_cost for s in sessions)
+    limits = plan_limits(sessions, combined.saved / total if total else 0.0)
+    summary = summarize(sessions, book, policies, combined, top=args.top, redact=args.redact, guard=guard,
+                        limits=limits)
     print(f"done in {time.time() - started:.1f}s", file=sys.stderr)
     if args.json:
         print(json.dumps(summary, indent=2))
