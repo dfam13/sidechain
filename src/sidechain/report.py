@@ -1,0 +1,237 @@
+from __future__ import annotations
+
+import hashlib
+import heapq
+from collections import defaultdict
+from typing import Dict, List
+
+from .model import Session
+from .policies import PolicyResult
+from .pricing import AS_OF, ASSUMED_READ, PriceBook, normalize_model
+
+
+def money(x: float) -> str:
+    if abs(x) >= 1000:
+        return f"${x:,.0f}"
+    if abs(x) >= 0.01 or x == 0:
+        return f"${x:,.2f}"
+    return f"${x:.4f}"
+
+
+def tokens(x: float) -> str:
+    if x >= 1e6:
+        return f"{x / 1e6:.1f}M"
+    if x >= 1e3:
+        return f"{x / 1e3:.0f}k"
+    return f"{x:.0f}"
+
+
+def _redact(s: str, on: bool) -> str:
+    if not on or not s:
+        return s
+    return "#" + hashlib.sha1(s.encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyResult],
+              combined: PolicyResult, top: int = 8, redact: bool = False) -> dict:
+    parts: Dict[str, float] = defaultdict(float)
+    background: Dict[str, float] = defaultdict(float)
+    models: Dict[str, float] = defaultdict(float)
+    cats: Dict[str, List[float]] = defaultdict(lambda: [0.0, 0.0])
+    n_req = cold = 0
+    thinking = sub_cost = base = residual = 0.0
+    items = []
+    for s in sessions:
+        name = s.title or s.session_id[:8]
+        for k, v in s.background.items():
+            background[k] += v
+        for t in s.threads:
+            if t.is_subagent:
+                sub_cost += t.cost
+            base += t.base_cost
+            residual += t.residual_cost
+            for q in t.requests:
+                n_req += 1
+                cold += q.cold
+                for k, v in q.parts.items():
+                    parts[k] += v
+                models[normalize_model(q.model)] += q.cost
+                thinking += min(q.usage.thinking, q.usage.output) * q.out_rate
+            for it in t.items:
+                c = cats[it.label]
+                c[0] += it.lifetime_cost
+                c[1] += it.tokens
+                if it.lifetime_cost > 0:
+                    items.append((it.lifetime_cost, it.label, it.detail, it.tokens, it.carried, name))
+    transcript = sum(parts.values())
+    bg = sum(background.values())
+    total = transcript + bg
+
+    tasks = [t for s in sessions for t in s.tasks]
+    code = [t for t in tasks if t.is_code]
+    verified = [t for t in code if t.verified]
+    code_cost = sum(t.cost for t in code)
+    reported = [s for s in sessions if s.reported_cost]
+    first = min((s.first_ts for s in sessions if s.first_ts), default="")
+    last = max((s.last_ts for s in sessions if s.last_ts), default="")
+
+    return {
+        "prices_as_of": AS_OF,
+        "sessions": len(sessions),
+        "requests": n_req,
+        "cold_requests": cold,
+        "range": [first[:10], last[:10]],
+        "total": total,
+        "components": dict(parts),
+        "reasoning": thinking,
+        "background": {"total": bg, "components": dict(background)},
+        "subagents": sub_cost,
+        "models": dict(sorted(models.items(), key=lambda kv: -kv[1])),
+        "assumed_read_prices": sorted(m for m in models if m in ASSUMED_READ),
+        "unknown_models": dict(book.unknown),
+        "context": {
+            "categories": sorted(({"label": k, "cost": v[0], "tokens": v[1]} for k, v in cats.items()),
+                                 key=lambda x: -x["cost"]),
+            "fixed_overhead": base,
+            "unattributed": residual,
+        },
+        "top_items": [
+            {"cost": c, "label": lab, "detail": _redact(det, redact), "tokens": tk, "carried": car,
+             "session": _redact(sess, redact)}
+            for c, lab, det, tk, car, sess in heapq.nlargest(top, items)
+        ],
+        "tasks": {
+            "total": len(tasks),
+            "code": len(code),
+            "verified": len(verified),
+            "rejected": sum(t.rejected for t in code),
+            "per_task": total / len(tasks) if tasks else None,
+            "per_code_task": code_cost / len(code) if code else None,
+            "per_verified_task": code_cost / len(verified) if verified else None,
+        },
+        "replay": [
+            {"key": p.key, "name": p.name, "kind": p.kind, "saved": p.saved,
+             "share": p.saved / total if total else 0.0, "tokens": p.tokens, "count": p.count,
+             "examples": [{"saved": a, "label": b, "detail": _redact(c, redact)} for a, b, c in p.examples]}
+            for p in policies
+        ],
+        "replay_combined": {"saved": combined.saved, "share": combined.saved / total if total else 0.0},
+        "claude_code_reported": {
+            "sessions": len(reported),
+            "claude_code": sum(s.reported_cost for s in reported),
+            "sidechain": sum(s.total_cost for s in reported),
+        } if reported else None,
+    }
+
+
+class _Style:
+    def __init__(self, color: bool):
+        self.color = color
+
+    def __call__(self, code: str, s: str) -> str:
+        return f"\x1b[{code}m{s}\x1b[0m" if self.color else s
+
+
+def _bar(frac: float, width: int = 20) -> str:
+    n = max(0, min(width, round(frac * width)))
+    return "█" * n + "·" * (width - n)
+
+
+def render(r: dict, color: bool = True) -> str:
+    st = _Style(color)
+    bold, dim, green, cyan = (lambda s: st("1", s)), (lambda s: st("2", s)), (lambda s: st("32", s)), (lambda s: st("36", s))
+    total = r["total"] or 1e-12
+    out: List[str] = []
+
+    def heading(title: str, note: str = "", right: str = "") -> None:
+        line = bold(title) + (dim("  " + note) if note else "")
+        if right:
+            line = bold(f"{title:<66}{right:>12}")
+        out.append(line)
+
+    def row(label: str, value: float, extra: str = "", bar: bool = True) -> None:
+        f = value / total
+        middle = cyan(_bar(f)) if bar else extra.ljust(20)
+        out.append(f"  {label[:36]:<36}{f * 100:6.1f}%  {middle}  {money(value):>10}")
+
+    a, b = r["range"]
+    out.append(bold("SIDECHAIN AUDIT") + dim(f"  {r['sessions']} sessions · {r['requests']:,} model requests"
+                                              + (f" · {a} → {b}" if a else "")))
+    out.append(dim(f"API list prices as of {r['prices_as_of']}. On a subscription you don't pay these amounts,"))
+    out.append(dim("but they track how fast you burn through your limits."))
+    out.append("")
+
+    heading("WHERE THE MONEY WENT", right=money(r["total"]))
+    c = r["components"]
+    row("re-reading context (cache reads)", c.get("reads", 0))
+    row("new context (cache writes)", c.get("writes", 0))
+    row("model output", c.get("output", 0))
+    if r["reasoning"]:
+        out.append(dim(f"    of which reasoning: {money(r['reasoning'])}"))
+    row("uncached input", c.get("uncached", 0))
+    if c.get("fees"):
+        row("web search fees", c["fees"])
+    if r["background"]["total"]:
+        row("background calls (not in logs)", r["background"]["total"])
+    if r["subagents"]:
+        out.append(dim(f"  subagents account for {money(r['subagents'])}"))
+    out.append("")
+
+    t = r["tasks"]
+    heading("PER TASK", "a task is everything the agent did after one of your prompts")
+    if t["total"]:
+        out.append(f"  {t['total']} tasks · {t['code']} changed code · {t['verified']} verified · {t['rejected']} rejected")
+        line = f"  per task {money(t['per_task'])}"
+        if t["per_code_task"]:
+            line += f"  ·  per code task {money(t['per_code_task'])}"
+        if t["per_verified_task"]:
+            line += "  ·  " + bold(f"per verified task {money(t['per_verified_task'])}")
+        out.append(line)
+        out.append(dim("  verified: edits applied, then tests passed or a commit went through, and your next"))
+        out.append(dim("  prompt didn't reject it. Per verified task = all code-task spend / verified tasks."))
+    out.append("")
+
+    ctx = r["context"]
+    heading("WHAT YOUR CONTEXT COST", "written once, then re-read on every later turn")
+    rows = [(x["label"], x["cost"], x["tokens"]) for x in ctx["categories"]]
+    rows.append(("fixed overhead (system, tools)", ctx["fixed_overhead"], 0))
+    for label, cost, tk in sorted(rows, key=lambda x: -x[1])[:10]:
+        row(label, cost, f"{tokens(tk)} tokens" if tk else "", bar=False)
+    if abs(ctx["unattributed"]) / total > 0.005:
+        out.append(dim(f"  unattributed (token estimates): {money(ctx['unattributed'])}"))
+    out.append("")
+
+    if r["top_items"]:
+        heading("MOST EXPENSIVE THINGS IN CONTEXT")
+        for x in r["top_items"]:
+            label = f"{x['label']} {x['detail']}".strip()
+            out.append(f"  {money(x['cost']):>9}  {label}"[:100])
+            out.append(dim(f"             {tokens(x['tokens'])} tokens, re-read {x['carried']:,}x · {x['session']}"[:100]))
+        out.append("")
+
+    heading("REPLAY", "what each saver would have saved on this history")
+    for p in r["replay"]:
+        name = p["name"] + {"exact": "", "upper bound": " (upper bound)", "estimate": " (estimate)"}[p["kind"]]
+        if not p["count"]:
+            out.append(f"  {name[:50]:<50}{dim('none found'):>{22 + (9 if color else 0)}}")
+            continue
+        out.append(f"  {name[:50]:<50}{p['share'] * 100:6.1f}%  {green(money(p['saved']).rjust(12))}")
+    comb = r["replay_combined"]
+    out.append(f"  {bold('Combined'.ljust(50))}{comb['share'] * 100:6.1f}%  {green(bold(money(comb['saved']).rjust(12)))}")
+    out.append(dim("  First-order: assumes the agent acts the same with leaner context. exact = priced from"))
+    out.append(dim("  your logs, upper bound = best case, estimate = assumed reduction."))
+
+    notes = []
+    cc = r.get("claude_code_reported")
+    if cc:
+        diff = (cc["sidechain"] - cc["claude_code"]) / cc["claude_code"] * 100 if cc["claude_code"] else 0
+        notes.append(f"Claude Code's own cost record for {cc['sessions']} sessions: {money(cc['claude_code'])}, "
+                     f"Sidechain: {money(cc['sidechain'])} ({diff:+.1f}%)")
+    if r["assumed_read_prices"]:
+        notes.append("cache-read price assumed at 0.1x input for " + ", ".join(r["assumed_read_prices"]))
+    if r["unknown_models"]:
+        notes.append("no price for " + ", ".join(r["unknown_models"]) + " (counted as $0)")
+    if notes:
+        out.append("")
+        out.extend(dim("note: " + n) for n in notes)
+    return "\n".join(out)
