@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 from typing import Dict, Iterable, List
 
+from .filters import TEST_CMD
 from .model import Item, Session, Task, Thread, Usage
 from .pricing import PriceBook, cost_parts, normalize_model
 
@@ -14,10 +15,6 @@ SCALE_CLAMP = (0.25, 4.0)
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 SHELL_TOOLS = {"Bash", "PowerShell"}
 
-TEST_CMD = re.compile(
-    r"(?i)\b(pytest|py\.test|unittest|nose2|tox|nox|(npm|pnpm|yarn|bun)\s+(run\s+)?test|jest|vitest|mocha|"
-    r"playwright\s+test|cargo\s+(test|nextest)|go\s+test|mvn\b[^|;&]*\btest|gradlew?\b[^|;&]*\btest|dotnet\s+test|"
-    r"rspec|phpunit|ctest|make\s+(test|check)|deno\s+test|swift\s+test|mix\s+test|Invoke-Pester)\b")
 COMMIT_CMD = re.compile(r"\bgit\b[^|;&]*\bcommit\b(?![^|;&]*--dry-run)")
 NEGATIVE = re.compile(
     r"(?i)^\s*(no\b|nope\b|wrong\b|that'?s (wrong|not)|this is (wrong|broken)|revert|undo|roll ?back|"

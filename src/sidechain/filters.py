@@ -11,12 +11,28 @@ FILE_DUMP = re.compile(
     r"^\s*(cat|head|tail|less|more|bat|type|Get-Content|gc|nl|xxd|od|hexdump|strings|jq|yq|"
     r"sed\s+-n|awk|git\s+(diff|show|blame|cat-file)|diff|cmp)\b", re.IGNORECASE)
 SPLIT = re.compile(r"&&|\|\||;|\|")
+TEST_CMD = re.compile(
+    r"(?i)\b(pytest|py\.test|unittest|nose2|tox|nox|(npm|pnpm|yarn|bun)\s+(run\s+)?test|jest|vitest|mocha|"
+    r"playwright\s+test|cargo\s+(test|nextest)|go\s+test|mvn\b[^|;&]*\btest|gradlew?\b[^|;&]*\btest|dotnet\s+test|"
+    r"rspec|phpunit|ctest|make\s+(test|check)|deno\s+test|swift\s+test|mix\s+test|Invoke-Pester)\b")
+BUILD_CMD = re.compile(
+    r"(?i)\b((npm|pnpm|yarn|bun)\s+(install|i|ci|add|update|upgrade|run\s+(build|lint|typecheck|check))|"
+    r"pip3?\s+install|-m\s+pip\s+install|uv\s+(pip\s+install|sync|add|lock)|poetry\s+(install|add|update|lock)|"
+    r"cargo\s+(build|check|clippy|install|fetch)|go\s+(build|vet|get|mod\s+\w+)|dotnet\s+(build|restore|publish)|"
+    r"cmake\s+--build|ninja|make|mvn|gradlew?|docker\s+(build|compose\s+(build|up|pull)|pull)|tsc|eslint|ruff|"
+    r"mypy|flake8|pylint|prettier|webpack|vite\s+build|next\s+build|terraform\s+(init|plan|apply)|"
+    r"apt(-get)?\s+install|brew\s+install|conda\s+install)\b")
 
 HEAD, TAIL, CONTEXT = 12, 30, 2
 
 
 def is_file_dump(command: str) -> bool:
     return any(FILE_DUMP.match(seg) for seg in SPLIT.split(command or ""))
+
+
+def should_filter(command: str) -> bool:
+    command = command or ""
+    return bool(TEST_CMD.search(command) or BUILD_CMD.search(command)) and not is_file_dump(command)
 
 
 def _collapse(lines):
