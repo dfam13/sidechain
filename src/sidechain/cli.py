@@ -94,9 +94,13 @@ def guard_cmd(args) -> int:
     path = settings_path(args.scope)
     if args.action == "install":
         types = tuple(t.strip() for t in args.route_types.split(",") if t.strip())
-        settings = install(path, args.route, types, dry_run=args.dry_run)
+        try:
+            settings = install(path, args.route, types, via=args.route_via, dry_run=args.dry_run)
+        except ValueError as exc:
+            print(f"not installed: {exc}", file=sys.stderr)
+            return 1
         if args.dry_run:
-            print(json.dumps({"hooks": settings.get("hooks", {})}, indent=2))
+            print(json.dumps({k: settings[k] for k in ("env", "hooks") if k in settings}, indent=2))
             return 0
         print(f"installed in {path}")
         for line in installed(path):
@@ -112,7 +116,7 @@ def hook_cmd(args) -> int:
     from .guard import ROUTE_TYPES, run_hook
 
     types = tuple(t for t in (args.route_types or "").split(",") if t) or ROUTE_TYPES
-    return run_hook(args.event, route_to=args.route, route_types=types)
+    return run_hook(args.event, route_to=args.route, route_types=types, via=args.route_via)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -139,6 +143,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "local: .claude/settings.local.json")
     g.add_argument("--route", metavar="MODEL", help="route subagents to this model alias, e.g. sonnet")
     g.add_argument("--route-types", default="general-purpose", help="subagent types to route, comma separated")
+    g.add_argument("--route-via", choices=["env", "hook"], default="env",
+                   help="env: set CLAUDE_CODE_SUBAGENT_MODEL, works in every mode (default); "
+                        "hook: change the Agent call, only general-purpose subagents, off in auto mode")
     g.add_argument("--dry-run", action="store_true", help="print the result without writing")
     g.set_defaults(func=guard_cmd)
 
@@ -146,6 +153,7 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("event", choices=["pre-tool-use", "post-tool-use"])
     h.add_argument("--route")
     h.add_argument("--route-types")
+    h.add_argument("--route-via", choices=["env", "hook"], default="hook")
     h.set_defaults(func=hook_cmd)
     return parser
 

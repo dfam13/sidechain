@@ -106,7 +106,9 @@ Prices are USD per million tokens. Write prices default to 1.25x and 2x input, c
 `sidechain guard install` adds hooks to Claude Code's `~/.claude/settings.json`:
 
 - **Output filter**, on by default. When a test, build, install or lint command (pytest, npm test, cargo build, pip install, eslint and so on) prints more than 2,000 characters, the agent gets the head, the tail and every error or warning line with a little context around it. The full output is saved under `~/.sidechain/out/`, and the trimmed version ends with its path, so the agent can still read the rest. Everything else passes through untouched, including your own scripts and anything that prints files (`cat`, `git diff`).
-- **Subagent routing**, opt-in with `--route sonnet`. When the main conversation runs on Opus or Fable and starts a general-purpose subagent without choosing a model, that subagent runs on Sonnet. Forks, subagents that already have a model, and every call in auto mode are left alone.
+- **Subagent routing**, opt-in with `--route sonnet`. Subagents that don't choose a model run on Sonnet instead of inheriting the main conversation's model. By default this sets Claude Code's `CLAUDE_CODE_SUBAGENT_MODEL` in the same settings file, which works in every permission mode, auto mode included. Subagents whose definition or call names a model keep it. If you already set that variable yourself, the install stops instead of overwriting it. Skip routing if your main conversation runs on Haiku: it would move subagents up to Sonnet.
+
+  `--route-via hook` is narrower: it changes only general-purpose subagents started from Opus or Fable, by editing the Agent call. It stays off in auto mode, where Claude Code can reject a call a hook changed after review.
 
 ```sh
 sidechain guard install                  # output filter
@@ -117,7 +119,7 @@ sidechain guard uninstall
 
 `--scope project` writes `.claude/settings.json` in the current repo instead, and `--scope local` writes `.claude/settings.local.json`. `--dry-run` prints the result without writing it. Your own settings and hooks are kept, and the first install leaves a backup next to the file. Restart Claude Code sessions after installing.
 
-Each trimmed output and routed subagent is logged to `~/.sidechain/guard.jsonl`. `sidechain audit` matches that log to your sessions and reports what the guard actually saved, priced over each output's real lifetime in context.
+Each trimmed output and routed subagent is logged to `~/.sidechain/guard.jsonl`. `sidechain audit` matches that log to your sessions and reports what the guard actually saved: trimmed output priced over its real lifetime in context, and each routed subagent priced at the model it would have inherited against the one it actually ran on.
 
 The hook runs with the Python that ran the install, so install sidechain with pip (or pipx) first. It adds about 0.1 s per shell command. If it fails, the output passes through unchanged and the error goes to `~/.sidechain/errors.log`.
 
@@ -157,7 +159,7 @@ Everything runs locally. `audit` reads usage numbers, tool names and inputs, and
 ## Limitations
 
 - The replay is first-order. Leaner context can change what the agent does next, for better or worse. The guard measures the savings for real, but its effect on quality isn't measured yet; that's v0.3.
-- Routing relies on Claude Code honouring a hook's change to the subagent's model. The hooks docs don't promise this, so check `sidechain audit` after a session: routed subagents show up under their model.
+- With `--route-via hook`, routing relies on Claude Code honouring a hook's change to the Agent call; the docs don't promise this. Either way, `sidechain audit` lists the model each routed subagent actually ran on, so you can check.
 - Verification is a heuristic built from test commands, commits and your next prompt.
 - Per-item token counts are estimates. The totals are exact.
 - Claude Code only, for now.

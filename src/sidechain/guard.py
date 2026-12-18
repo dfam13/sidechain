@@ -127,10 +127,11 @@ def parent_model(transcript_path: Optional[str]) -> Optional[str]:
     return found[-1] if found else None
 
 
-def pre_tool_use(event: dict, route_to: Optional[str], route_types: Iterable[str] = ROUTE_TYPES) -> Optional[dict]:
+def pre_tool_use(event: dict, route_to: Optional[str], route_types: Iterable[str] = ROUTE_TYPES,
+                 via: str = "env") -> Optional[dict]:
     if not route_to or event.get("tool_name") not in AGENT_TOOLS:
         return None
-    if event.get("permission_mode") == "auto":
+    if via == "hook" and event.get("permission_mode") == "auto":
         return None
     inp = event.get("tool_input")
     if not isinstance(inp, dict) or inp.get("model"):
@@ -141,13 +142,15 @@ def pre_tool_use(event: dict, route_to: Optional[str], route_types: Iterable[str
     parent = parent_model(event.get("transcript_path"))
     if not parent or not normalize_model(parent).startswith(ROUTE_FROM):
         return None
-    log_event({"action": "route", "session_id": event.get("session_id"), "agent_id": event.get("agent_id"),
+    log_event({"action": "route", "via": via, "session_id": event.get("session_id"), "agent_id": event.get("agent_id"),
                "tool_use_id": event.get("tool_use_id"), "subagent_type": kind, "from": parent, "to": route_to})
+    if via != "hook":
+        return None
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": {**inp, "model": route_to}}}
 
 
 def run_hook(name: str, route_to: Optional[str] = None, route_types: Iterable[str] = ROUTE_TYPES,
-             stdin=None, stdout=None) -> int:
+             via: str = "env", stdin=None, stdout=None) -> int:
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
     try:
@@ -156,7 +159,7 @@ def run_hook(name: str, route_to: Optional[str] = None, route_types: Iterable[st
         if name == "post-tool-use":
             result = post_tool_use(event)
         elif name == "pre-tool-use":
-            result = pre_tool_use(event, route_to, route_types)
+            result = pre_tool_use(event, route_to, route_types, via)
         else:
             result = None
         if result:
