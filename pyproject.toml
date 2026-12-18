@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sidechain"
-version = "0.3.0"
+version = "0.3.1"
 description = "Cut what your coding agent costs per finished task, with cache-exact accounting and a replay of your own history."
 readme = "README.md"
 requires-python = ">=3.10"
