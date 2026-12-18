@@ -33,7 +33,8 @@ def _redact(s: str, on: bool) -> str:
 
 
 def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyResult],
-              combined: PolicyResult, top: int = 8, redact: bool = False, guard: dict = None) -> dict:
+              combined: PolicyResult, top: int = 8, redact: bool = False, guard: dict = None,
+              limits: dict = None) -> dict:
     parts: Dict[str, float] = defaultdict(float)
     background: Dict[str, float] = defaultdict(float)
     models: Dict[str, float] = defaultdict(float)
@@ -117,6 +118,7 @@ def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyRes
         ],
         "replay_combined": {"saved": combined.saved, "share": combined.saved / total if total else 0.0},
         "guard": guard,
+        "limits": limits,
         "claude_code_reported": {
             "sessions": len(reported),
             "claude_code": sum(s.reported_cost for s in reported),
@@ -235,6 +237,28 @@ def render(r: dict, color: bool = True) -> str:
             ran = ", ".join(f"{n} on {m}" for m, n in sorted(rt.get("ran_on", {}).items(), key=lambda kv: -kv[1]))
             if ran:
                 out.append(dim(f"    ran: {ran}"))
+
+    lim = r.get("limits")
+    if lim:
+        out.append("")
+        heading("PLAN LIMITS", "Pro and Max plans reset usage in 5-hour windows")
+        out.append(f"  limit reached in {lim['hit']} of {lim['windows']} windows, last on {lim['last'][:10]}")
+        spread = ""
+        if lim["typical"] > 1:
+            spread = (f" ({lim['typical']} of {lim['hit']} between {money(lim['typical_min'])}"
+                      f" and {money(lim['typical_max'])})")
+        out.append(f"  a window that hit the limit held {bold(money(lim['used_median']))} of API-equivalent usage"
+                   + spread)
+        if lim["early"]:
+            out.append(f"  {lim['early']} hit{'s' if lim['early'] > 1 else ''} came much sooner, likely the weekly"
+                       " limit or usage outside Claude Code")
+        out.append(f"  reached {lim['hours_median']:.1f} hours into the window" + (" (median)" if lim["hit"] > 1 else ""))
+        if lim["other_median"] is not None:
+            out.append(f"  other windows used {money(lim['other_median'])} (median)")
+        if lim["more_work"]:
+            more = f"{lim['more_work'] * 100:.0f}%"
+            out.append(f"  the replay's savers would fit {green(bold(more))} more work in each window")
+        out.append(dim("  Claude Code usage on this machine only; chat on claude.ai and other devices share the limit."))
 
     notes = []
     cc = r.get("claude_code_reported")
