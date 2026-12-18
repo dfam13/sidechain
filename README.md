@@ -30,6 +30,7 @@ It reads the session logs Claude Code keeps in `~/.claude/projects` and prints:
 - **What your context cost.** Every tool output, file read, reply and prompt, priced over its real lifetime: written once, then re-read on every turn until compaction.
 - **The most expensive things you put in context.**
 - **Replay.** What each saver would have saved on your history.
+- **Plan limits.** On a Pro or Max plan, how much work fits in a 5-hour window before you hit the limit, and how much more the savers would fit. Shown when your logs record a limit hit.
 
 When the logs carry Claude Code's own cost record, the totals reconcile with it.
 
@@ -38,37 +39,46 @@ When the logs carry Claude Code's own cost record, the totals reconcile with it.
 A redacted run over six weeks of one developer's logs:
 
 ```
-SIDECHAIN AUDIT  16 sessions · 8,709 model requests · 2026-11-09 → 2026-12-18
+SIDECHAIN AUDIT  16 sessions · 8,750 model requests · 2026-11-09 → 2026-12-18
 
-WHERE THE MONEY WENT                                                   $855.93
-  re-reading context (cache reads)      51.4%  ██████████··········     $440.24
-  new context (cache writes)            26.1%  █████···············     $223.28
-  model output                          15.8%  ███·················     $135.36
-    of which reasoning: $55.36
+WHERE THE MONEY WENT                                                   $860.58
+  re-reading context (cache reads)      51.4%  ██████████··········     $442.56
+  new context (cache writes)            26.1%  █████···············     $224.55
+  model output                          15.9%  ███·················     $136.43
+    of which reasoning: $55.79
   uncached input                         0.0%  ····················       $0.07
-  background calls (not in logs)         6.7%  █···················      $56.99
+  background calls (not in logs)         6.6%  █···················      $56.99
   subagents account for $136.35
 
 PER TASK  a task is everything the agent did after one of your prompts
-  1048 tasks · 183 changed code · 110 verified · 2 rejected
-  per task $0.82  ·  per code task $2.43  ·  per verified task $4.04
+  1051 tasks · 184 changed code · 110 verified · 2 rejected
+  per task $0.82  ·  per code task $2.43  ·  per verified task $4.07
 
 WHAT YOUR CONTEXT COST  written once, then re-read on every later turn
-  assistant replies                     25.8%  7.8M tokens              $221.01
-  fixed overhead (system, tools)        23.7%                           $202.99
-  Bash                                   9.5%  3.1M tokens               $81.52
+  assistant replies                     25.8%  7.9M tokens              $222.38
+  fixed overhead (system, tools)        23.8%                           $204.93
+  Bash                                   9.5%  3.2M tokens               $81.79
   mcp:claude-in-chrome                   9.2%  2.0M tokens               $78.82
-  Read                                   4.9%  2.0M tokens               $41.72
-  injected context                       3.7%  1.0M tokens               $31.91
+  Read                                   4.9%  2.0M tokens               $41.78
+  injected context                       3.7%  1.1M tokens               $32.06
 
 REPLAY  what each saver would have saved on this history
   Stub re-reads of unchanged files                              none found
   Stub repeated identical tool calls                   0.0%         $0.10
   Filter test, build and install output                0.0%         $0.04
-  Auto-repair failed edits (upper bound)               0.0%         $0.25
-  Terse prose, 50% shorter (estimate)                  1.4%        $11.75
+  Auto-repair failed edits (upper bound)               0.0%         $0.27
+  Terse prose, 50% shorter (estimate)                  1.4%        $11.79
   Run general-purpose subagents on Sonnet (estimate)   7.1%        $60.98
-  Combined                                             8.5%        $73.12
+  Combined                                             8.5%        $73.18
+
+PLAN LIMITS  Pro and Max plans reset usage in 5-hour windows
+  limit reached in 5 of 57 windows, last on 2026-11-23
+  a window that hit the limit held $39.07 of API-equivalent usage (4 of 5 between $38.17 and $42.71)
+  1 hit came much sooner, likely the weekly limit or usage outside Claude Code
+  reached 3.2 hours into the window (median)
+  other windows used $4.99 (median)
+  the replay's savers would fit 9% more work in each window
+  Claude Code usage on this machine only; chat on claude.ai and other devices share the limit.
 
 note: Claude Code's own cost record for 14 sessions: $838.84, Sidechain: $838.84 (-0.0%)
 ```
@@ -153,13 +163,13 @@ Everything runs locally. `audit` reads usage numbers, tool names and inputs, and
 ## Roadmap
 
 - **v0.3 adaptive**: per repo, keep each saver only while it lowers cost per verified task, and roll back any that lower the verified rate.
-- A plan view: usage against Pro and Max limits as well as API dollars.
 - Logs from other agents.
 
 ## Limitations
 
 - The replay is first-order. Leaner context can change what the agent does next, for better or worse. The guard measures the savings for real, but its effect on quality isn't measured yet; that's v0.3.
 - With `--route-via hook`, routing relies on Claude Code honouring a hook's change to the Agent call; the docs don't promise this. Either way, `sidechain audit` lists the model each routed subagent actually ran on, so you can check.
+- Plan limits are inferred. Sidechain finds limit hits and resets in your logs and rebuilds the 5-hour windows from your Claude Code requests; it can't see chat on claude.ai, other devices or the weekly cap, and API-equivalent dollars are a proxy for how plans count usage.
 - Verification is a heuristic built from test commands, commits and your next prompt.
 - Per-item token counts are estimates. The totals are exact.
 - Claude Code only, for now.
