@@ -121,12 +121,15 @@ def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyRes
             "per_verified_task": code_cost / len(verified) if verified else None,
         },
         "replay": [
-            {"key": p.key, "name": p.name, "kind": p.kind, "saved": p.saved,
+            {"key": p.key, "name": p.name, "kind": p.kind, "trade": p.trade, "saved": p.saved,
              "share": p.saved / total if total else 0.0, "tokens": p.tokens, "count": p.count,
              "examples": [{"saved": a, "label": b, "detail": _redact(c, redact)} for a, b, c in p.examples]}
             for p in policies
         ],
         "replay_combined": {"saved": combined.saved, "share": combined.saved / total if total else 0.0},
+        "replay_with_trades": {"saved": combined.saved + sum(p.saved for p in policies if p.trade),
+                               "share": (combined.saved + sum(p.saved for p in policies if p.trade)) / total
+                               if total else 0.0},
         "guard": guard,
         "limits": limits,
         "switches": switches,
@@ -226,15 +229,21 @@ def render(r: dict, color: bool = True) -> str:
 
     heading("REPLAY", "what each saver would have saved on this history")
     for p in r["replay"]:
-        name = p["name"] + {"exact": "", "upper bound": " (upper bound)", "estimate": " (estimate)"}[p["kind"]]
+        name = p["name"] + (" (quality trade)" if p.get("trade") else
+                            {"exact": "", "upper bound": " (upper bound)", "estimate": " (estimate)"}[p["kind"]])
         if not p["count"]:
             out.append(f"  {name[:50]:<50}{dim('none found'):>{22 + (9 if color else 0)}}")
             continue
         out.append(f"  {name[:50]:<50}{p['share'] * 100:6.1f}%  {green(money(p['saved']).rjust(12))}")
     comb = r["replay_combined"]
-    out.append(f"  {bold('Combined'.ljust(50))}{comb['share'] * 100:6.1f}%  {green(bold(money(comb['saved']).rjust(12)))}")
+    out.append(f"  {bold('Combined, same quality'.ljust(50))}{comb['share'] * 100:6.1f}%  "
+               f"{green(bold(money(comb['saved']).rjust(12)))}")
+    both = r.get("replay_with_trades")
+    if both and both["saved"] > comb["saved"]:
+        out.append(f"  {'With quality trades'.ljust(50)}{both['share'] * 100:6.1f}%  {money(both['saved']).rjust(12)}")
     out.append(dim("  First-order: assumes the agent acts the same with leaner context. exact = priced from"))
-    out.append(dim("  your logs, upper bound = best case, estimate = assumed reduction."))
+    out.append(dim("  your logs, upper bound = best case, estimate = assumed reduction. A quality trade hands"))
+    out.append(dim("  work to a smaller model, so it is left out of the same-quality figure."))
 
     g = r.get("guard")
     if g and (g["filtered"]["count"] or g["routed"]["count"] or g.get("returns", {}).get("count")):

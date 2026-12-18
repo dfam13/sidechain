@@ -27,6 +27,7 @@ class PolicyResult:
     tokens: float = 0.0
     count: int = 0
     examples: List[Tuple[float, str, str]] = field(default_factory=list)
+    trade: bool = False
 
     def add(self, saved: float, tokens: float, label: str = "", detail: str = "") -> None:
         if saved <= 0:
@@ -158,7 +159,7 @@ def replay(sessions: Iterable[Session], book: PriceBook = None) -> Tuple[List[Po
     noisy = PolicyResult("noisy", "Filter test, build and install output", "exact")
     failed = PolicyResult("failed", "Auto-repair failed edits", "upper bound")
     terse = PolicyResult("terse", f"Terse prose, {int(TERSE_CUT * 100)}% shorter", "estimate")
-    route = PolicyResult("route", "Run general-purpose subagents on Sonnet", "estimate")
+    route = PolicyResult("route", "Subagents on Sonnet", "estimate", trade=True)
     fresh = PolicyResult("fresh", "Start fresh after breaks", "upper bound")
     switch = PolicyResult("switch", "Skip model switches too short to pay off", "exact")
     combined = PolicyResult("all", "Combined", "")
@@ -206,7 +207,7 @@ def replay(sessions: Iterable[Session], book: PriceBook = None) -> Tuple[List[Po
             for it, d in cut.values():
                 combined.saved += d * it.rate_sum
                 combined.tokens += d
-    combined.saved += failed.saved + terse.saved + route.saved + fresh.saved + switch.saved
+    combined.saved += failed.saved + terse.saved + fresh.saved + switch.saved
     combined.tokens += failed.tokens + terse.tokens + fresh.tokens
     results = [reread, repeat, noisy, failed, terse, route, fresh, switch]
     for r in results:
