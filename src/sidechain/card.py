@@ -57,7 +57,7 @@ def render_card(summary: dict, amounts: bool = True) -> str:
         mark(58, 42, 54),
         wordmark(126, 84, 0.52, INK)[0],
         _text(WIDTH - 64, 78, 19, meta, MUTED, anchor="end"),
-        _text(64, 164, 34, "What a token saver would really take off my Claude Code bill", weight=700),
+        _text(64, 164, 34, "What token savers really take off a Claude Code bill", weight=700),
         *_rows(summary),
         f'<rect x="64" y="546" width="{WIDTH - 128}" height="1" fill="{TRACK}"/>',
         _text(64, 586, 20, f"{reads * 100:.0f}% of it went on re-reading old context", INK),

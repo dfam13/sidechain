@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Clearer README and docs, and a shorter title on the share card.
+- Tests also run on macOS.
+
 ## 0.4.1
 
 - New logo and colours, on the share card too.

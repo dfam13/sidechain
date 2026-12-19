@@ -22,97 +22,99 @@ uvx --from git+https://github.com/dfam13/sidechain sidechain
   <img src="assets/terminal.png" alt="sidechain output for $891 of Claude Code. Cutting replies by 50% takes 1.4% off the bill, cutting command output by 90% takes 9.0%, cutting all tool output by 85% takes 21.6%. 51% of the bill was re-reading old context." width="820">
 </p>
 
-Sidechain reads the logs Claude Code already keeps on your machine, prices every request, and works out what each kind of saving would have been worth. It takes a few seconds, calls no model and sends nothing anywhere.
+Sidechain prices every request in your Claude Code history and shows how much each kind of token saving would have lowered the total. It runs locally in a few seconds, without calling a model.
 
-## Why 90% isn't 90%
+## Why a 90% cut doesn't save 90%
 
-A tool that makes command output 90% smaller does exactly that. But command output is only one slice of what you pay for. On my own logs it was 10% of the bill, so a perfect 90% cut is worth 9%.
+Token savers report how much smaller they make one part of a conversation. What that is worth depends on how much of your spend that part represents.
 
-Most of the money goes somewhere people don't look: every turn sends the whole conversation again, and re-reading it was 51% of my bill. That's why habits like running `/clear` before a new task can beat a compressor.
+The table applies three typical cuts to a sample of six weeks of real Claude Code use, $891 at API prices:
 
-| If a tool cuts | by | my bill drops, at best |
+| Reduction | Share of spend affected | Maximum saving |
 |---|---|---|
-| replies | 50% | 1.4% |
-| command output | 90%, [rtk](https://github.com/rtk-ai/rtk)'s "up to" figure | 9.0% |
-| all tool output | 85%, about what [caveman](https://github.com/JuliusBrussee/caveman) measured on its own benchmark | 21.6% |
+| Replies, 50% shorter | 2.7% | 1.4% |
+| Command output, 90% smaller | 10.0% | 9.0% |
+| All tool output, 85% smaller | 25.4% | 21.6% |
 
-That's one developer, and one very long session is 91% of it. Without that session the same three rows are 1.0%, 6.3% and 11.9%. Your split will be different, which is the point. Both are good projects, and rtk's README makes the same point about its own number. Sidechain didn't run either of them; it applied the cut to my logs.
+The largest cost in the sample, 51%, was cache reads: Claude Code sends the whole conversation again on every turn. Starting a new task with `/clear` after a long break would have saved up to 7.9%, close to the best case for command output.
+
+<sub>The sample comes from one user, and a single long session makes up 91% of it. Without that session the maximum savings are 1.0%, 6.3% and 11.9%. The 90% figure is the upper end [rtk](https://github.com/rtk-ai/rtk) advertises for command output, and 85% is close to what [caveman](https://github.com/JuliusBrussee/caveman) reports for tool output in its own benchmark. The cuts are applied to the logs; neither tool was run.</sub>
 
 ## Install
 
-**Try it once**, with [uv](https://docs.astral.sh/uv/):
+**Run without installing**, using [uv](https://docs.astral.sh/uv/):
 
 ```sh
 uvx --from git+https://github.com/dfam13/sidechain sidechain
 ```
 
-**Keep it:**
+**Install:**
 
 ```sh
 pip install git+https://github.com/dfam13/sidechain
 sidechain
 ```
 
-**Inside Claude Code**, as a plugin:
+**Claude Code plugin:**
 
 ```
 /plugin marketplace add dfam13/sidechain
 /plugin install sidechain@sidechain
 ```
 
-Then type `/sidechain:check`. It adds next to nothing to your context until you call it.
+Then run `/sidechain:check`. Its description is not loaded into context until you use it.
 
-Needs Python 3.10 or newer. Works on Windows, macOS and Linux.
+Requires Python 3.10 or newer, on Windows, macOS or Linux. No dependencies.
 
-## What you can do with it
+## Commands
 
-| | |
+| Command | Description |
 |---|---|
-| `sidechain` | what each kind of saver would take off your bill, and the three changes worth making first |
-| `sidechain --shell 60 --replies 65` | the same, with the numbers from the tool you're looking at |
-| `sidechain audit` | [the full report](docs/audit.md): cost per finished task, what your context costs, plan limits, unused MCP servers |
-| `sidechain card -o card.png` | your result as an image to share, with no names, paths or prompts on it |
-| `sidechain guard install` | [optional hooks](docs/guard.md) that trim long test and build output, and warn you before you pay to reload an old conversation |
+| `sidechain` | Savings by type, and the three changes with the largest effect |
+| `sidechain --shell 60 --replies 65` | The same, using the figures of a specific tool |
+| `sidechain audit` | [Full report](docs/audit.md): cost per completed task, context costs, plan limits, unused MCP servers |
+| `sidechain card -o card.png` | The result as an image, without names, paths or prompts |
+| `sidechain guard install` | [Optional hooks](docs/guard.md) that trim long test and build output, and warn before an expired conversation is reloaded |
 
-`check`, `audit` and `card` take `--since 30d`, `--project NAME` and `--session ID`. The first two also take `--json` and `--redact`.
+`check`, `audit` and `card` accept `--since 30d`, `--project NAME` and `--session ID`. `check` and `audit` also accept `--json` and `--redact`.
 
 <p align="center">
-  <img src="assets/card.png" alt="The share card: what a token saver would really take off my Claude Code bill" width="640">
+  <img src="assets/card.png" alt="The share card: what token savers really take off a Claude Code bill" width="640">
 </p>
 
-## How it compares
+## Related tools
 
-| | Tells you | Examples |
+| Type | Reports | Examples |
 |---|---|---|
-| Usage trackers | how much you spent, and where | [ccusage](https://github.com/ccusage/ccusage), [codeburn](https://github.com/getagentseal/codeburn) |
-| Token savers | how much smaller they made something | [rtk](https://github.com/rtk-ai/rtk), [caveman](https://github.com/JuliusBrussee/caveman) |
-| **Sidechain** | what a saving is worth on your bill, before you install anything | |
+| Usage trackers | What you spent | [ccusage](https://github.com/ccusage/ccusage), [codeburn](https://github.com/getagentseal/codeburn) |
+| Token savers | How much smaller the input or output became | [rtk](https://github.com/rtk-ai/rtk), [caveman](https://github.com/JuliusBrussee/caveman) |
+| Sidechain | What a given saving is worth on your usage | |
 
-They work well together: pick a saver with Sidechain, install it, then check again.
+Sidechain is useful before installing a token saver, to see whether it is worth it, and afterwards, to check the effect.
 
-## Can I trust the numbers?
+## Accuracy
 
-- Prices are per request, with cache reads and both kinds of cache write priced apart.
-- Claude Code keeps its own cost record. On my logs Sidechain lands within 0.5% of it.
-- Savings are best cases and labelled that way. They assume the agent would have done the same work with less in context.
-- Dollars are API list prices. On a Pro or Max plan you don't pay them, but they show how fast you use up your limit.
+- Each request is priced on its own, with separate rates for cache reads and for 5-minute and 1-hour cache writes.
+- On the sample, the total is within 0.5% of the cost Claude Code records itself.
+- Savings are upper limits. They assume the agent would have done the same work with less context.
+- Amounts are API list prices. Pro and Max subscribers don't pay them, but they are a good proxy for how quickly a plan's limits are used.
 
-The method, with its weak spots, is in [how it works](docs/how-it-works.md).
+[How it works](docs/how-it-works.md) describes the method and its limitations.
 
 ## Privacy
 
-Everything runs on your machine. There are no network calls and no telemetry. The reports only read your logs. The guard, if you install it, keeps a copy of each output it trims in `~/.sidechain` for 14 days.
+Sidechain makes no network calls and collects no telemetry. The reports only read your logs. If you install the guard, it keeps a copy of the output it trims in `~/.sidechain` for 14 days.
 
-## Questions
+## FAQ
 
-**Does it work with Codex, Cursor or Gemini?** Not yet, only Claude Code. Codex is the [likely next one](https://github.com/dfam13/sidechain/issues), and sample logs help a lot.
+**Which agents are supported?** Claude Code. Codex support is [planned](https://github.com/dfam13/sidechain/issues/19), and sample logs are welcome.
 
-**Will the guard make Claude worse?** It never removes anything already in the conversation, and the full output is always one file read away. The savers that swap in a smaller model are off unless you ask for them.
+**Can the guard affect quality?** It trims output before it enters the conversation and saves the full version to a file the agent can read. Anything that moves work to a smaller model is off by default.
 
-**Why the name?** In music, sidechaining lets one signal turn another one down. Here it's your own bill deciding what gets turned down.
+**Where does the name come from?** In audio, sidechain compression uses one signal to control the level of another. Here, your usage data decides what to reduce.
 
 ## Contributing
 
-Bug reports with a wrong number in them are the most useful thing you can send. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Reports of incorrect figures are especially helpful. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
 
 [Apache-2.0](LICENSE)
