@@ -21,6 +21,14 @@ def parse_since(value: str) -> str:
     return (datetime.now(timezone.utc) - delta).strftime("%Y-%m-%dT%H:%M:%S")
 
 
+def parse_window(value: str) -> int:
+    m = re.fullmatch(r"(\d+)([kKmM]?)", value.strip())
+    n = int(m.group(1)) * {"": 1, "k": 1000, "m": 1_000_000}[m.group(2).lower()] if m else 0
+    if n < 100_000:
+        raise argparse.ArgumentTypeError("use 100k tokens or more, e.g. 300k")
+    return n
+
+
 def _use_color(no_color: bool) -> bool:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -128,12 +136,13 @@ def guard_cmd(args) -> int:
     if args.action == "install":
         types = tuple(t.strip() for t in args.route_types.split(",") if t.strip())
         try:
-            settings = install(path, args.route, types, via=args.route_via, session=session, dry_run=args.dry_run)
+            settings = install(path, args.route, types, via=args.route_via, session=session,
+                               compact=args.compact, dry_run=args.dry_run)
         except ValueError as exc:
             print(f"not installed: {exc}", file=sys.stderr)
             return 1
         if args.dry_run:
-            print(json.dumps({k: settings[k] for k in ("env", "hooks") if k in settings}, indent=2))
+            print(json.dumps({k: settings[k] for k in ("autoCompactWindow", "env", "hooks") if k in settings}, indent=2))
             return 0
         print(f"installed in {path}")
         for line in installed(path):
@@ -187,6 +196,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--route-via", choices=["env", "hook"], default="env",
                    help="env: set CLAUDE_CODE_SUBAGENT_MODEL, works in every mode (default); "
                         "hook: change the Agent call, only general-purpose subagents, off in auto mode")
+    g.add_argument("--compact", metavar="TOKENS", type=parse_window,
+                   help="compact the conversation earlier, e.g. 300k (Claude Code's default is about 400k)")
     g.add_argument("--dry-run", action="store_true", help="print the result without writing")
     g.set_defaults(func=guard_cmd)
 
@@ -194,6 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("event", choices=["pre-tool-use", "post-tool-use", "session-start", "user-prompt-submit"])
     h.add_argument("--route")
     h.add_argument("--route-types")
+    h.add_argument("--compact")
     h.add_argument("--route-via", choices=["env", "hook"], default="hook")
     h.add_argument("--session")
     h.set_defaults(func=hook_cmd)

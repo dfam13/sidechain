@@ -11,6 +11,7 @@ from .guard import ROUTE_TYPES
 
 TIMEOUT = 10
 ENV_KEY = "CLAUDE_CODE_SUBAGENT_MODEL"
+COMPACT_KEY = "autoCompactWindow"
 
 
 def settings_path(scope: str, cwd: Optional[str] = None) -> Path:
@@ -38,8 +39,10 @@ def _arg(args: List[str], flag: str) -> Optional[str]:
 
 
 def hook_groups(route_to: Optional[str] = None, route_types=ROUTE_TYPES, via: str = "env",
-                session: Optional[str] = None) -> dict:
+                session: Optional[str] = None, compact: Optional[int] = None) -> dict:
     extra = ["--route", route_to, "--route-types", ",".join(route_types), "--route-via", via] if route_to else []
+    if compact:
+        extra += ["--compact", str(compact)]
     if session:
         extra += ["--session", session]
     groups = {"PostToolUse": [{"matcher": "^(Bash|PowerShell)$", "hooks": [_handler(["post-tool-use", *extra])]}],
@@ -59,7 +62,7 @@ def _load(path: Path) -> dict:
 
 def strip(settings: dict) -> dict:
     hooks = settings.get("hooks")
-    env_routes = set()
+    env_routes, compacts = set(), set()
     if isinstance(hooks, dict):
         for event in list(hooks):
             groups = []
@@ -68,7 +71,9 @@ def strip(settings: dict) -> dict:
                 for h in group.get("hooks", []):
                     if not is_ours(h):
                         kept.append(h)
-                    elif _arg(list(h.get("args") or []), "--route-via") == "env":
+                        continue
+                    compacts.add(_arg(list(h["args"]), "--compact"))
+                    if _arg(list(h["args"]), "--route-via") == "env":
                         env_routes.add(_arg(list(h["args"]), "--route"))
                 if kept:
                     groups.append({**group, "hooks": kept})
@@ -83,11 +88,17 @@ def strip(settings: dict) -> dict:
         del env[ENV_KEY]
         if not env:
             del settings["env"]
+    if str(settings.get(COMPACT_KEY)) in compacts:
+        del settings[COMPACT_KEY]
     return settings
 
 
-def merged(settings: dict, groups: dict, env_route: Optional[str] = None) -> dict:
+def merged(settings: dict, groups: dict, env_route: Optional[str] = None, compact: Optional[int] = None) -> dict:
     settings = strip(settings)
+    if compact:
+        if settings.get(COMPACT_KEY) not in (None, compact):
+            raise ValueError(f"{COMPACT_KEY} is already set to {settings[COMPACT_KEY]!r}; remove it first")
+        settings[COMPACT_KEY] = compact
     if env_route:
         env = settings.setdefault("env", {})
         if env.get(ENV_KEY) not in (None, env_route):
@@ -109,11 +120,14 @@ def _write(path: Path, settings: dict) -> None:
 
 
 def install(path: Path, route_to: Optional[str] = None, route_types=ROUTE_TYPES, via: str = "env",
-            session: Optional[str] = None, dry_run: bool = False) -> dict:
+            session: Optional[str] = None, compact: Optional[int] = None, dry_run: bool = False) -> dict:
     env_route = route_to if route_to and via == "env" else None
     if env_route and session:
         raise ValueError("env routing can't be limited to one session; add --route-via hook")
-    settings = merged(_load(path), hook_groups(route_to, route_types, via, session), env_route)
+    if compact and session:
+        raise ValueError("the compaction window can't be limited to one session; "
+                         "`claude --autocompact 300k` sets it for one launch")
+    settings = merged(_load(path), hook_groups(route_to, route_types, via, session, compact), env_route, compact)
     if not dry_run:
         _write(path, settings)
     return settings
@@ -144,4 +158,6 @@ def installed(path: Path) -> List[str]:
     env = settings.get("env") or {}
     if found and env.get(ENV_KEY):
         found.append(f"env: {ENV_KEY}={env[ENV_KEY]}")
+    if found and settings.get(COMPACT_KEY):
+        found.append(f"{COMPACT_KEY}: {settings[COMPACT_KEY]}")
     return found
