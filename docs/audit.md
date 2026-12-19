@@ -16,7 +16,7 @@ When the logs carry Claude Code's own cost record, the totals reconcile with it.
 
 ## Example
 
-A redacted run over six weeks of one developer's logs:
+Six weeks of real use by one developer, redacted:
 
 ```
 SIDECHAIN AUDIT  16 sessions · 8,830 model requests · 2026-11-09 → 2026-12-18
