@@ -17,11 +17,15 @@ MIN_CHARS = 2000
 MIN_GAIN = 0.2
 SHELL_TOOLS = ("Bash", "PowerShell")
 AGENT_TOOLS = ("Agent", "Task")
+BROWSER_TOOL = re.compile(r"^mcp__(claude-in-chrome|Claude_Browser)__(computer|browser_batch)$")
+FULL_SCALE = 0.95
+SHOT_TIP = ("sidechain: that browser screenshot was full size. scale 0.5 costs about a quarter of the tokens, so use it "
+            "by default and keep full size or zoom for small text.")
 ROUTE_FROM = ("claude-opus", "claude-fable", "claude-mythos")
 ROUTE_TYPES = ("general-purpose",)
 KEEP_DAYS = 14
 _MODEL = re.compile(r'"model"\s*:\s*"(claude-[^"]+)"')
-SAVERS = ("filter", "route", "return")
+SAVERS = ("filter", "route", "return", "shots")
 RETURN_MIN_CARRIED = 40_000
 RETURN_MIN_SAVING = 0.30
 RETURN_SKIP = re.compile(
@@ -198,6 +202,30 @@ def post_tool_use(event: dict) -> Optional[dict]:
                "tool_use_id": event.get("tool_use_id"), "tool": event.get("tool_name"),
                "before": before, "after": sum(len(v) for v in trimmed.values())})
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": output}}
+
+
+def _shots_state(event: dict) -> Path:
+    name = f"{event.get('session_id') or 'unknown'}-{event.get('agent_id') or 'main'}"
+    return home() / "shots" / re.sub(r"[^\w.-]", "_", name)
+
+
+def screenshot_tip(event: dict) -> Optional[dict]:
+    if not BROWSER_TOOL.match(str(event.get("tool_name") or "")):
+        return None
+    inp = event.get("tool_input") if isinstance(event.get("tool_input"), dict) else {}
+    actions = inp.get("actions") if isinstance(inp.get("actions"), list) else [{"name": "computer", "input": inp}]
+    shots = [a["input"] for a in actions if isinstance(a, dict) and str(a.get("name", "")).endswith("computer")
+             and isinstance(a.get("input"), dict) and a["input"].get("action") == "screenshot"]
+    if not any(s.get("scale") is None or s["scale"] >= FULL_SCALE for s in shots):
+        return None
+    state = _shots_state(event)
+    if state.exists():
+        return None
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.touch()
+    log_event({"action": "shots", "session_id": event.get("session_id"), "agent_id": event.get("agent_id"),
+               "tool_use_id": event.get("tool_use_id")})
+    return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": SHOT_TIP}}
 
 
 def parent_model(transcript_path: Optional[str]) -> Optional[str]:
@@ -378,7 +406,11 @@ def run_hook(name: str, route_to: Optional[str] = None, route_types: Iterable[st
         filter_on = saver_on("filter", cwd)
         route = route_to if route_to and (via == "env" or saver_on("route", cwd)) else None
         mark_session(event, {"filter": filter_on, "route": route})
-        if name == "post-tool-use" and filter_on:
+        if name == "session-start":
+            _shots_state(event).unlink(missing_ok=True)
+        if name == "post-tool-use" and BROWSER_TOOL.match(str(event.get("tool_name") or "")):
+            result = screenshot_tip(event) if saver_on("shots", cwd) else None
+        elif name == "post-tool-use" and filter_on:
             result = post_tool_use(event)
         elif name == "user-prompt-submit" and saver_on("return", cwd):
             result = user_prompt_submit(event)
