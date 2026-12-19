@@ -132,12 +132,14 @@ Prices are USD per million tokens. Write prices default to 1.25x and 2x input, c
 
 - **After-break guard**, on by default. When you come back after the prompt cache expired (an hour for the main conversation) and the old context is large, the first prompt is stopped once with what it would cost: how many tokens get rewritten, the price, and the price of starting fresh with `/clear`. Send it again to go ahead, or `/compact` first to keep a summary. It never fires on slash commands or on turns Claude Code starts by itself, and only when starting fresh would save at least $0.30.
 
+- **Screenshot tip**, on by default. The first time the agent takes a full-size browser screenshot, it's told once that `scale: 0.5` costs about a quarter of the tokens. It only adds that line; it never changes or approves a browser action. Expect little if your agent already scales down: on my logs it did so for most screenshots, and the rest came to 0.4% of spend.
+
 ```sh
 sidechain guard install                  # output filter and after-break guard
 sidechain guard install --route sonnet   # plus subagent routing
 sidechain guard install --session        # only the Claude Code session you run it from
 sidechain guard status
-sidechain guard disable filter           # in this repo only; also route or return
+sidechain guard disable filter           # in this repo only; also route, return or shots
 sidechain guard uninstall
 ```
 

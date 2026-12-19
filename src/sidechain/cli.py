@@ -79,12 +79,12 @@ def audit(args) -> int:
 
 
 def guard_cmd(args) -> int:
-    from .guard import home, load_config, read_events, read_markers, set_saver
+    from .guard import SAVERS, home, load_config, read_events, read_markers, set_saver
     from .install import install, installed, settings_path, uninstall
 
     if args.action in ("enable", "disable"):
         if not args.saver:
-            print(f"say which saver to {args.action}: filter, route or return", file=sys.stderr)
+            print(f"say which saver to {args.action}: {', '.join(SAVERS)}", file=sys.stderr)
             return 2
         project = args.project or os.getcwd()
         set_saver(args.saver, args.action == "enable", project)
@@ -175,7 +175,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     g = sub.add_parser("guard", help="install hooks that apply the savers live in Claude Code")
     g.add_argument("action", choices=["install", "uninstall", "status", "enable", "disable"])
-    g.add_argument("saver", nargs="?", choices=["filter", "route", "return"], help="for enable and disable")
+    g.add_argument("saver", nargs="?", choices=["filter", "route", "return", "shots"], help="for enable and disable")
     g.add_argument("--project", help="repo folder for enable and disable (default: current folder)")
     g.add_argument("--scope", choices=["user", "project", "local"],
                    help="user: ~/.claude/settings.json (default), project: .claude/settings.json, "

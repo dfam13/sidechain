@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from .guard import ROUTE_TYPES
+from .guard import BROWSER_TOOL, ROUTE_TYPES
 
 TIMEOUT = 10
 ENV_KEY = "CLAUDE_CODE_SUBAGENT_MODEL"
@@ -42,7 +42,8 @@ def hook_groups(route_to: Optional[str] = None, route_types=ROUTE_TYPES, via: st
     extra = ["--route", route_to, "--route-types", ",".join(route_types), "--route-via", via] if route_to else []
     if session:
         extra += ["--session", session]
-    groups = {"PostToolUse": [{"matcher": "^(Bash|PowerShell)$", "hooks": [_handler(["post-tool-use", *extra])]}],
+    groups = {"PostToolUse": [{"matcher": m, "hooks": [_handler(["post-tool-use", *extra])]}
+                              for m in ("^(Bash|PowerShell)$", BROWSER_TOOL.pattern)],
               "SessionStart": [{"hooks": [_handler(["session-start", *extra])]}],
               "UserPromptSubmit": [{"hooks": [_handler(["user-prompt-submit", *extra])]}]}
     if route_to:

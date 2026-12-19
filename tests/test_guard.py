@@ -137,6 +137,28 @@ class GuardTest(unittest.TestCase):
         marker = guard.read_markers()["s9"]
         self.assertEqual(marker["savers"], {"filter": True, "route": "sonnet"})
 
+    def shot(self, name="computer", **inp):
+        return {"session_id": "s1", "tool_use_id": "t5", "tool_name": f"mcp__claude-in-chrome__{name}",
+                "tool_input": inp, "tool_response": [{"type": "image"}], "cwd": str(self.home)}
+
+    def test_screenshot_tip_once_per_context(self):
+        full = self.shot(action="screenshot", tabId=1)
+        self.assertIn("scale 0.5", self.hook("post-tool-use", full))
+        self.assertEqual(self.hook("post-tool-use", full), "")
+        self.assertIn("scale 0.5", self.hook("post-tool-use", {**full, "agent_id": "a1"}))
+        self.hook("session-start", {"session_id": "s1", "cwd": str(self.home), "source": "compact"})
+        batch = self.shot("browser_batch", actions=[{"name": "computer", "input": {"action": "screenshot"}}])
+        self.assertIn("scale 0.5", self.hook("post-tool-use", batch))
+
+    def test_no_screenshot_tip_when_not_needed(self):
+        for event in (self.shot(action="screenshot", scale=0.6), self.shot(action="zoom"),
+                      self.shot(action="left_click"), self.shot("browser_batch", actions="oops"),
+                      self.shot("browser_batch", actions=[{"name": "navigate", "input": {"url": "x"}}, None])):
+            self.assertEqual(self.hook("post-tool-use", event), "", event)
+        self.assertFalse((self.home / "errors.log").exists())
+        guard.set_saver("shots", False, str(self.home))
+        self.assertEqual(self.hook("post-tool-use", self.shot(action="screenshot")), "")
+
     def test_one_session_only(self):
         def run(sid):
             out = io.StringIO()
@@ -177,14 +199,14 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(s["model"], "opus")
         self.assertIn(self.mine, s["hooks"]["PostToolUse"])
         self.assertEqual(s["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"})
-        self.assertEqual(len(installed(self.path)), 5)
+        self.assertEqual(len(installed(self.path)), 6)
         self.assertTrue(self.path.with_name("settings.json.sidechain-backup").exists())
 
     def test_install_twice_is_idempotent(self):
         install(self.path)
         install(self.path)
-        self.assertEqual(len(installed(self.path)), 3)
-        self.assertEqual(len(self.settings()["hooks"]["PostToolUse"]), 2)
+        self.assertEqual(len(installed(self.path)), 4)
+        self.assertEqual(len(self.settings()["hooks"]["PostToolUse"]), 3)
 
     def test_uninstall_leaves_user_hooks(self):
         install(self.path, route_to="sonnet")
@@ -199,7 +221,7 @@ class InstallTest(unittest.TestCase):
 
     def test_session_is_passed_to_every_hook(self):
         install(self.path, session="abc")
-        self.assertEqual(len(installed(self.path)), 3)
+        self.assertEqual(len(installed(self.path)), 4)
         self.assertTrue(all(h.endswith("--session abc") for h in installed(self.path)))
         with self.assertRaises(ValueError):
             install(self.path, route_to="sonnet", session="abc")
@@ -215,7 +237,7 @@ class InstallTest(unittest.TestCase):
         finally:
             os.chdir(here)
         self.assertFalse((folder / "user").exists())
-        self.assertEqual(len(installed(folder / ".claude" / "settings.local.json")), 3)
+        self.assertEqual(len(installed(folder / ".claude" / "settings.local.json")), 4)
         self.assertIn("uninstall --scope local", out.getvalue())
 
     def test_env_conflict_is_refused(self):
