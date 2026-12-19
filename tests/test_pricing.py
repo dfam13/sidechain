@@ -37,5 +37,40 @@ class PricingTest(unittest.TestCase):
         self.assertAlmostEqual(long["uncached"], 200_000 * 0.50 / 1e6)
 
 
+class ProviderPricingTest(unittest.TestCase):
+    def test_provider_snapshots(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1] / "pricing"
+        expected = {
+            "bedrock-us-east-2-standard.json": {
+                "claude-haiku-4-5": (1.1, 5.5, .11, 1.375, 2.2),
+                "claude-sonnet-4-6": (3.3, 16.5, .33, 4.125, 6.6),
+                "claude-opus-4-6": (5.5, 27.5, .55, 6.875, 11),
+            },
+            "vertex-global.json": {
+                "claude-haiku-4-5": (1, 5, .1, 1.25, 2),
+                "claude-sonnet-4-6": (3, 15, .3, 3.75, 6),
+                "claude-opus-4-6": (5, 25, .5, 6.25, 10),
+            },
+        }
+        for filename, prices in expected.items():
+            with self.subTest(filename=filename):
+                path = root / filename
+                self.assertTrue(path.is_file(), "Missing provider pricing snapshot")
+                book = PriceBook.from_file(str(path))
+                for model, values in prices.items():
+                    price = book.lookup(model)
+                    self.assertEqual((price.input, price.output, price.cache_read,
+                                      price.write_5m, price.write_1h), values)
+                self.assertEqual(book.lookup("claude-opus-5-5"),
+                                 PriceBook().lookup("claude-opus-5-5"))
+                self.assertEqual(book.lookup("us.anthropic.claude-haiku-4-5-20251001-v1:0"),
+                                 book.lookup("claude-haiku-4-5"))
+                self.assertEqual(book.lookup("anthropic.claude-opus-4-6-v1"),
+                                 book.lookup("claude-opus-4-6"))
+                self.assertEqual(book.lookup("claude-sonnet-4-6@20260101"),
+                                 book.lookup("claude-sonnet-4-6"))
+
+
 if __name__ == "__main__":
     unittest.main()
