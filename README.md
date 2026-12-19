@@ -1,12 +1,9 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo-light.svg" alt="sidechain" width="420">
-  </picture>
+  <img src="assets/social-preview.png" alt="sidechain: 90% off? Prove it." width="820">
 </p>
 
 <p align="center">
-  <b>That token saver promises 90%. See what it would take off <i>your</i> Claude Code bill.</b>
+  <b>See what a token saver would really take off your Claude Code bill.</b>
 </p>
 
 <p align="center">
