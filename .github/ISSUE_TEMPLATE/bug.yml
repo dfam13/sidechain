@@ -1,0 +1,16 @@
+name: Something broke
+description: A crash, a hook problem or an install problem
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: The command you ran and what it printed. For the guard, add the last lines of ~/.sidechain/errors.log.
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      placeholder: sidechain 0.4.0, Python 3.12, Claude Code 2.1.353, macOS 15
+    validations: {required: true}

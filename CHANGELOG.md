@@ -1,0 +1,22 @@
+# Changelog
+
+## 0.4.0
+
+- `sidechain` now opens with what each kind of token saver would take off your bill, and the three changes that would help most. The full report moved to `sidechain audit`.
+- `--replies`, `--shell` and `--tools` set the cut to test.
+- `sidechain card` saves the result as an SVG or PNG to share.
+- Claude Code plugin with `/sidechain:check`.
+- Docs split into [the full report](docs/audit.md), [the guard](docs/guard.md) and [how it works](docs/how-it-works.md).
+
+## 0.3
+
+- Plan limits, guard on vs off, model switches and unused MCP servers in the report.
+- After-break guard, screenshot tip, earlier compaction, and a guard limited to one session.
+
+## 0.2
+
+- `sidechain guard`: trims long test and build output as it happens.
+
+## 0.1
+
+- `sidechain audit`: cost per verified task and replay of each saver on your own logs.
