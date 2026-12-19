@@ -8,24 +8,18 @@ from html import escape
 from pathlib import Path
 from typing import List, Optional
 
+from .logo import CYAN, mark, wordmark
 from .report import money
 
 WIDTH, HEIGHT = 1200, 630
-BG, INK, MUTED, TRACK, PROMISED, REAL = "#0F1420", "#F3F5F9", "#9AA5B8", "#1C2434", "#5B677D", "#4C7DFF"
+BG, INK, MUTED, TRACK, PROMISED, REAL = "#06070F", "#F4F7FF", "#9AA3BD", "#23263C", "#585E80", CYAN
 FONT = "'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif"
-MARK = ((36, 0), (26, 0), (14, 0), (56, 1), (14, 0), (26, 0), (36, 0))
 BROWSERS = ("google-chrome", "chromium", "chromium-browser", "chrome", "msedge", "microsoft-edge")
 BROWSER_PATHS = (r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
                  r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
                  r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
                  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
                  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")
-
-
-def mark(x: float, y: float, size: float = 64, ink: str = INK, accent: str = REAL) -> str:
-    bars = "".join(f'<rect x="{2 + i * 9}" y="{32 - h / 2:g}" width="6" height="{h}" rx="3" '
-                   f'fill="{accent if hot else ink}"/>' for i, (h, hot) in enumerate(MARK))
-    return f'<g transform="translate({x:g} {y:g}) scale({size / 64:g})">{bars}</g>'
 
 
 def _text(x: float, y: float, size: int, body: str, fill: str = INK, weight: int = 400, anchor: str = "start") -> str:
@@ -60,8 +54,8 @@ def render_card(summary: dict, amounts: bool = True) -> str:
     reads = summary["components"].get("reads", 0) / summary["total"] if summary["total"] else 0
     body = [
         f'<rect width="{WIDTH}" height="{HEIGHT}" fill="{BG}"/>',
-        mark(60, 44, 52),
-        _text(126, 80, 28, "sidechain", weight=600),
+        mark(58, 42, 54),
+        wordmark(126, 84, 0.52, INK)[0],
         _text(WIDTH - 64, 78, 19, meta, MUTED, anchor="end"),
         _text(64, 164, 34, "What a token saver would really take off my Claude Code bill", weight=700),
         *_rows(summary),

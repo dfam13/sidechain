@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sidechain"
-version = "0.4.0"
+version = "0.4.1"
 description = "See what a token saver would really take off your Claude Code bill, from your own history."
 readme = "README.md"
 requires-python = ">=3.10"

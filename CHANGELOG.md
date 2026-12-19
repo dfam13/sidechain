@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- New logo and colours, on the share card too.
+
 ## 0.4.0
 
 - `sidechain` now opens with what each kind of token saver would take off your bill, and the three changes that would help most. The full report moved to `sidechain audit`.

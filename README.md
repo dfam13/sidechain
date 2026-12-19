@@ -8,10 +8,10 @@
 
 <p align="center">
   <a href="https://github.com/dfam13/sidechain/actions/workflows/test.yml"><img src="https://github.com/dfam13/sidechain/actions/workflows/test.yml/badge.svg" alt="tests"></a>
-  <a href="https://github.com/dfam13/sidechain/releases"><img src="https://img.shields.io/github/v/release/dfam13/sidechain?color=4C7DFF" alt="release"></a>
-  <img src="https://img.shields.io/badge/python-3.10%2B-4C7DFF" alt="Python 3.10+">
-  <img src="https://img.shields.io/badge/dependencies-0-4C7DFF" alt="no dependencies">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-4C7DFF" alt="Apache-2.0"></a>
+  <a href="https://github.com/dfam13/sidechain/releases"><img src="https://img.shields.io/github/v/release/dfam13/sidechain?color=7A4BFF" alt="release"></a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-7A4BFF" alt="Python 3.10+">
+  <img src="https://img.shields.io/badge/dependencies-0-7A4BFF" alt="no dependencies">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-7A4BFF" alt="Apache-2.0"></a>
 </p>
 
 ```sh
