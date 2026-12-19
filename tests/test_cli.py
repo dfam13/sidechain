@@ -57,5 +57,27 @@ class CliTest(unittest.TestCase):
         self.assertRegex(parse_since("7d"), r"^\d{4}-\d{2}-\d{2}T")
 
 
+    def test_provider_pricing_override(self):
+        log_root = self.root / "provider-only"
+        Log().prompt("fictional task").reply(
+            "provider-message", model="claude-haiku-4-5", inp=1000,
+            w5=1000, w1h=1000, read=1000, out=1000,
+        ).write(log_root / "fixture.jsonl")
+        pricing = Path(__file__).resolve().parents[1] / "pricing"
+        for filename, values in (
+            ("bedrock-us-east-2-standard.json", (1.1, 5.5, .11, 1.375, 2.2)),
+            ("vertex-global.json", (1, 5, .1, 1.25, 2)),
+        ):
+            with self.subTest(filename=filename):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = main(["audit", "--root", str(log_root), "--json",
+                                 "--pricing", str(pricing / filename)])
+                self.assertEqual(code, 0)
+                self.assertAlmostEqual(json.loads(out.getvalue())["total"],
+                                       sum(values) / 1000)
+
+
+
 if __name__ == "__main__":
     unittest.main()

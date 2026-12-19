@@ -1,0 +1,23 @@
+{
+  "claude-haiku-4-5": {
+    "input": 1.1,
+    "output": 5.5,
+    "cache_read": 0.11,
+    "write_5m": 1.375,
+    "write_1h": 2.2
+  },
+  "claude-sonnet-4-6": {
+    "input": 3.3,
+    "output": 16.5,
+    "cache_read": 0.33,
+    "write_5m": 4.125,
+    "write_1h": 6.6
+  },
+  "claude-opus-4-6": {
+    "input": 5.5,
+    "output": 27.5,
+    "cache_read": 0.55,
+    "write_5m": 6.875,
+    "write_1h": 11
+  }
+}
