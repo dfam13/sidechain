@@ -29,6 +29,13 @@ def parse_window(value: str) -> int:
     return n
 
 
+def parse_percent(value: str) -> float:
+    m = re.fullmatch(r"(\d{1,3})%?", value.strip())
+    if not m or not 0 < int(m.group(1)) <= 100:
+        raise argparse.ArgumentTypeError("use a percentage from 1 to 100")
+    return int(m.group(1)) / 100
+
+
 def _use_color(no_color: bool) -> bool:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -40,7 +47,7 @@ def _use_color(no_color: bool) -> bool:
     return color
 
 
-def audit(args) -> int:
+def _summary(args):
     from .claude_code import default_root, find_logs, read_session_files
     from .compare import guard_comparison
     from .guard import read_events, read_markers
@@ -49,12 +56,13 @@ def audit(args) -> int:
     from .mcp import unused_servers
     from .policies import guard_savings, model_switches, replay
     from .pricing import PriceBook
-    from .report import render, summarize
+    from .report import summarize
+    from .whatif import advice, what_if
 
     root = Path(args.root).expanduser() if args.root else default_root()
     if not root.exists():
         print(f"no Claude Code logs at {root} (use --root)", file=sys.stderr)
-        return 2
+        return None, 2
     started = time.time()
     files = find_logs(root)
     print(f"reading {len(files)} log files from {root}", file=sys.stderr)
@@ -69,7 +77,7 @@ def audit(args) -> int:
         sessions = [s for s in sessions if s.last_ts >= since]
     if not sessions:
         print("no sessions match", file=sys.stderr)
-        return 1
+        return None, 1
     book = PriceBook.from_file(args.pricing)
     price_sessions(sessions, book)
     policies, combined = replay(sessions, book)
@@ -77,14 +85,51 @@ def audit(args) -> int:
     total = sum(s.total_cost for s in sessions)
     limits = plan_limits(sessions, combined.saved / total if total else 0.0)
     compare = guard_comparison(sessions, read_markers())
-    summary = summarize(sessions, book, policies, combined, top=args.top, redact=args.redact, guard=guard,
-                        limits=limits, compare=compare, switches=model_switches(sessions, book),
-                        mcp=unused_servers(sessions, total))
+    summary = summarize(sessions, book, policies, combined, top=getattr(args, "top", 8),
+                        redact=getattr(args, "redact", False), guard=guard, limits=limits, compare=compare,
+                        switches=model_switches(sessions, book), mcp=unused_servers(sessions, total))
+    cuts = {k: getattr(args, k, None) for k in ("replies", "shell", "tools")}
+    summary["what_if"] = what_if(sessions, total, cuts)
+    summary["advice"] = advice(summary)
     print(f"done in {time.time() - started:.1f}s", file=sys.stderr)
+    return summary, 0
+
+
+def _report(args, renderer) -> int:
+    summary, code = _summary(args)
+    if summary is None:
+        return code
     if args.json:
         print(json.dumps(summary, indent=2))
     else:
-        print(render(summary, color=_use_color(args.no_color)))
+        print(renderer(summary, color=_use_color(args.no_color)))
+    return 0
+
+
+def check(args) -> int:
+    from .report import render_check
+
+    return _report(args, render_check)
+
+
+def audit(args) -> int:
+    from .report import render
+
+    return _report(args, render)
+
+
+def card_cmd(args) -> int:
+    from .card import render_card, write_card
+
+    summary, code = _summary(args)
+    if summary is None:
+        return code
+    try:
+        path = write_card(render_card(summary, amounts=not args.no_amounts), Path(args.out))
+    except (OSError, RuntimeError) as exc:
+        print(f"no card written: {exc}", file=sys.stderr)
+        return 1
+    print(f"wrote {path}")
     return 0
 
 
@@ -168,21 +213,37 @@ def hook_cmd(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="sidechain", description="Cost per verified task for your coding agent.")
+    parser = argparse.ArgumentParser(prog="sidechain", description="See what a token saver would really take off your Claude Code bill.")
     parser.add_argument("--version", action="version", version=f"sidechain {__version__}")
     sub = parser.add_subparsers(dest="command")
 
-    a = sub.add_parser("audit", help="price your Claude Code history and replay what each saver would have saved")
-    a.add_argument("--root", help="Claude Code projects folder (default: ~/.claude/projects)")
-    a.add_argument("--since", help="only sessions active since 30d, 12h, 2w or a date like 2026-11-01")
-    a.add_argument("--project", help="only sessions whose folder or title contains this text")
-    a.add_argument("--session", help="only the session whose id starts with this")
+    logs = argparse.ArgumentParser(add_help=False)
+    logs.add_argument("--root", help="Claude Code projects folder (default: ~/.claude/projects)")
+    logs.add_argument("--since", help="only sessions active since 30d, 12h, 2w or a date like 2026-11-01")
+    logs.add_argument("--project", help="only sessions whose folder or title contains this text")
+    logs.add_argument("--session", help="only the session whose id starts with this")
+    logs.add_argument("--pricing", help="JSON file with model prices in USD per million tokens")
+    cuts = argparse.ArgumentParser(add_help=False)
+    cuts.add_argument("--replies", type=parse_percent, metavar="PCT", help="how much shorter replies get (default 50)")
+    cuts.add_argument("--shell", type=parse_percent, metavar="PCT", help="how much command output is cut (default 90)")
+    cuts.add_argument("--tools", type=parse_percent, metavar="PCT", help="how much all tool output is cut (default 85)")
+    text = argparse.ArgumentParser(add_help=False)
+    text.add_argument("--json", action="store_true", help="print JSON instead of the report")
+    text.add_argument("--redact", action="store_true", help="hash commands, paths and titles")
+    text.add_argument("--no-color", action="store_true")
+
+    c = sub.add_parser("check", parents=[logs, cuts, text],
+                       help="what a token saver would really take off your bill (default)")
+    c.set_defaults(func=check)
+
+    a = sub.add_parser("audit", parents=[logs, cuts, text], help="the full report: tasks, context, replay, limits")
     a.add_argument("--top", type=int, default=8, help="how many expensive context items to list")
-    a.add_argument("--pricing", help="JSON file with model prices in USD per million tokens")
-    a.add_argument("--json", action="store_true", help="print JSON instead of the report")
-    a.add_argument("--redact", action="store_true", help="hash commands, paths and titles")
-    a.add_argument("--no-color", action="store_true")
     a.set_defaults(func=audit)
+
+    d = sub.add_parser("card", parents=[logs, cuts], help="save your result as an image to share")
+    d.add_argument("--out", "-o", default="sidechain.svg", help="file to write, .svg or .png (default: sidechain.svg)")
+    d.add_argument("--no-amounts", action="store_true", help="leave dollar amounts off the card")
+    d.set_defaults(func=card_cmd)
 
     g = sub.add_parser("guard", help="install hooks that apply the savers live in Claude Code")
     g.add_argument("action", choices=["install", "uninstall", "status", "enable", "disable"])
@@ -217,6 +278,6 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0].startswith("-") and argv[0] not in ("-h", "--help", "--version"):
-        argv = ["audit"] + argv
+        argv = ["check"] + argv
     args = build_parser().parse_args(argv)
     return args.func(args)

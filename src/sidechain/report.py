@@ -354,3 +354,39 @@ def render(r: dict, color: bool = True) -> str:
         out.append("")
         out.extend(dim("note: " + n) for n in notes)
     return "\n".join(out)
+
+
+def render_check(r: dict, color: bool = True) -> str:
+    st = _Style(color)
+    bold, dim, green, cyan = (lambda s: st("1", s)), (lambda s: st("2", s)), (lambda s: st("32", s)), (lambda s: st("36", s))
+    total = r["total"] or 1e-12
+    a, b = r["range"]
+    c = r["components"]
+    out = [bold("SIDECHAIN") + dim(f"  {money(r['total'])} of Claude Code at API prices · {r['sessions']} session"
+                                   f"{'s' if r['sessions'] != 1 else ''}" + (f" · {a} → {b}" if a else "")), ""]
+
+    out.append(bold(f"{'WHAT A TOKEN SAVER WOULD TAKE OFF':<47}{'your bill':>12}"))
+    for w in r["what_if"]:
+        out.append(f"  {'cut ' + w['name'] + ' by ' + format(w['cut'] * 100, '.0f') + '%':<45}"
+                   f"{bold(('-' + format(w['share'] * 100, '.1f') + '%').rjust(12))}  "
+                   f"{cyan(_bar(w['share']))}")
+    out.append(dim("  At best: the full cut on everything of that kind you ever sent, with nothing read"))
+    out.append(dim("  back. Command output is part of all tool output, so don't add them up."))
+    out.append("")
+
+    out.append(bold("WHY"))
+    for label, value in (("re-reading old context", c.get("reads", 0)), ("new context", c.get("writes", 0)),
+                         ("model output", c.get("output", 0)), ("background calls", r["background"]["total"])):
+        if value / total >= 0.005:
+            out.append(f"  {label:<33}{money(value):>12}{value / total * 100:>11.0f}%  {cyan(_bar(value / total))}")
+    out.append("")
+
+    out.append(bold("WHAT WOULD HELP YOU MOST") + dim("  without a smaller model"))
+    for i, x in enumerate(r["advice"], 1):
+        share = ("up to " if x["upper"] else "") + f"{x['share'] * 100:.1f}%"
+        out.append(f"  {i}. {x['text']:<51}{share:>12}  {green(money(x['saved']).rjust(9))}")
+    if not r["advice"]:
+        out.append("  Nothing worth changing. Your sessions are already lean.")
+    out.append("")
+    out.append(dim("full report: sidechain audit · your own numbers: --replies 65 --shell 60 · share it: sidechain card"))
+    return "\n".join(out)
