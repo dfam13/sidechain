@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
@@ -17,6 +18,7 @@ NOT_HUMAN = ("<local-command", "<command-name>", "<command-message>", "[Request 
              "I hit my usage limit while you were working")
 LIMIT_HIT = "[Usage limit reached"
 LIMIT_RESET = "I hit my usage limit while you were working"
+CONNECTOR = re.compile(r'connector is named "([^"]+)"')
 
 
 def default_root() -> Path:
@@ -100,6 +102,28 @@ def tool_label(name: str) -> str:
         parts = name.split("__")
         return f"mcp:{parts[1]}" if len(parts) > 2 else name
     return name
+
+
+def server_key(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "_", name)
+
+
+def _servers(att: dict) -> Tuple[Dict[str, int], Dict[str, str]]:
+    sizes: Dict[str, int] = {}
+    names: Dict[str, str] = {}
+    if att.get("type") == "mcp_instructions_delta":
+        for name, block in zip(att.get("addedNames") or [], att.get("addedBlocks") or []):
+            key = server_key(str(name))
+            sizes[key] = sizes.get(key, 0) + len(str(block))
+            m = CONNECTOR.search(str(block))
+            names[key] = m.group(1) if m else str(name)
+    elif att.get("type") == "deferred_tools_delta":
+        for name, line in zip(att.get("addedNames") or [], att.get("addedLines") or []):
+            parts = str(name).split("__")
+            if len(parts) > 2 and parts[0] == "mcp":
+                key = server_key(parts[1])
+                sizes[key] = sizes.get(key, 0) + len(str(line)) + 1
+    return sizes, names
 
 
 class _Builder:
@@ -220,8 +244,10 @@ class _Builder:
         if text or extra:
             att = rec.get("attachment")
             kind = att.get("type", "") if isinstance(att, dict) else ""
+            servers, names = _servers(att) if isinstance(att, dict) else ({}, {})
+            self.t.mcp_names.update(names)
             self.pending.append(Item(kind="attachment", label="injected context", chars=len(text) + extra,
-                                     detail=kind))
+                                     detail=kind, servers=servers or None))
 
     def system(self, rec: dict) -> None:
         if rec.get("subtype") == "compact_boundary":

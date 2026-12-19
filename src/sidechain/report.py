@@ -38,13 +38,19 @@ def _redact_projects(compare, redact: bool):
     return {**compare, "projects": [{**p, "project": _redact(p["project"], True)} for p in compare["projects"]]}
 
 
+def _redact_servers(mcp, redact: bool):
+    if not mcp or not redact:
+        return mcp
+    return {**mcp, "servers": [{**s, "name": _redact(s["name"], True)} for s in mcp["servers"]]}
+
+
 def _pct(x: float) -> str:
     return f"{x * 100:+.0f}%"
 
 
 def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyResult],
               combined: PolicyResult, top: int = 8, redact: bool = False, guard: dict = None,
-              limits: dict = None, compare: dict = None, switches: dict = None) -> dict:
+              limits: dict = None, compare: dict = None, switches: dict = None, mcp: dict = None) -> dict:
     parts: Dict[str, float] = defaultdict(float)
     background: Dict[str, float] = defaultdict(float)
     models: Dict[str, float] = defaultdict(float)
@@ -133,6 +139,7 @@ def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyRes
         "guard": guard,
         "limits": limits,
         "switches": switches,
+        "unused_mcp": _redact_servers(mcp, redact),
         "compare": _redact_projects(compare, redact),
         "claude_code_reported": {
             "sessions": len(reported),
@@ -299,6 +306,17 @@ def render(r: dict, color: bool = True) -> str:
             out.append(f"  {sw['losing']} were too short to pay off and lost {money(sw['lost'])}")
         if sw["break_even"]:
             out.append(f"  a switch pays off after about {sw['break_even']:.0f} requests on the new model (median)")
+
+    mcp = r.get("unused_mcp")
+    if mcp:
+        out.append("")
+        heading("UNUSED MCP SERVERS", "listed in your conversations, never called")
+        for s in mcp["servers"]:
+            out.append(f"  {s['name'][:38]:<38}{tokens(s['tokens']):>7} tokens each time {money(s['cost']):>12}")
+        rest = mcp["count"] - len(mcp["servers"])
+        more = f", {rest} smaller one{'s' if rest > 1 else ''} included" if rest else ""
+        out.append(f"  {mcp['share'] * 100:.1f}% of spend, {money(mcp['cost'])}{more}")
+        out.append(dim("  Turn off what you don't need with /mcp or in the app's connector settings."))
 
     lim = r.get("limits")
     if lim:

@@ -32,6 +32,7 @@ It reads the session logs Claude Code keeps in `~/.claude/projects` and prints:
 - **Replay.** What each saver would have saved on your history.
 - **Guard on vs off.** Once the guard has run for a while, whether sessions with it cost less per verified task without verifying less.
 - **Model switches.** Each switch mid-conversation rewrites the whole context, so a short stint on a cheaper model can cost more than it saves. The audit shows which switches paid off and the break-even on your history.
+- **Unused MCP servers.** Connectors and servers you never call still put their tool names and instructions into every conversation. The audit lists them with what they cost, so you can turn them off.
 - **Plan limits.** On a Pro or Max plan, how much work fits in a 5-hour window before you hit the limit, and how much more the savers would fit. Shown when your logs record a limit hit.
 
 When the logs carry Claude Code's own cost record, the totals reconcile with it.
