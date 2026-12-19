@@ -117,11 +117,18 @@ def guard_cmd(args) -> int:
             print(f"errors   {home() / 'errors.log'}")
         return 0
 
-    path = settings_path(args.scope)
+    session = args.session
+    if session == "current":
+        session = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        if not session:
+            print("not inside a Claude Code session; pass its id: --session ID", file=sys.stderr)
+            return 2
+    scope = args.scope or ("local" if session else "user")
+    path = settings_path(scope)
     if args.action == "install":
         types = tuple(t.strip() for t in args.route_types.split(",") if t.strip())
         try:
-            settings = install(path, args.route, types, via=args.route_via, dry_run=args.dry_run)
+            settings = install(path, args.route, types, via=args.route_via, session=session, dry_run=args.dry_run)
         except ValueError as exc:
             print(f"not installed: {exc}", file=sys.stderr)
             return 1
@@ -131,7 +138,11 @@ def guard_cmd(args) -> int:
         print(f"installed in {path}")
         for line in installed(path):
             print(f"  {line}")
-        print("restart Claude Code sessions to pick it up; `sidechain guard uninstall` removes it")
+        undo = "sidechain guard uninstall" + (f" --scope {scope}" if scope != "user" else "")
+        if session:
+            print(f"only session {session} uses it; `{undo}` removes it")
+        else:
+            print(f"restart Claude Code sessions to pick it up; `{undo}` removes it")
         return 0
     changed = uninstall(path, dry_run=args.dry_run)
     print(("removed from " if changed else "nothing to remove in ") + str(path))
@@ -142,7 +153,7 @@ def hook_cmd(args) -> int:
     from .guard import ROUTE_TYPES, run_hook
 
     types = tuple(t for t in (args.route_types or "").split(",") if t) or ROUTE_TYPES
-    return run_hook(args.event, route_to=args.route, route_types=types, via=args.route_via)
+    return run_hook(args.event, route_to=args.route, route_types=types, via=args.route_via, session=args.session)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -166,9 +177,11 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("action", choices=["install", "uninstall", "status", "enable", "disable"])
     g.add_argument("saver", nargs="?", choices=["filter", "route", "return"], help="for enable and disable")
     g.add_argument("--project", help="repo folder for enable and disable (default: current folder)")
-    g.add_argument("--scope", choices=["user", "project", "local"], default="user",
-                   help="user: ~/.claude/settings.json, project: .claude/settings.json, "
-                        "local: .claude/settings.local.json")
+    g.add_argument("--scope", choices=["user", "project", "local"],
+                   help="user: ~/.claude/settings.json (default), project: .claude/settings.json, "
+                        "local: .claude/settings.local.json (default with --session)")
+    g.add_argument("--session", nargs="?", const="current", metavar="ID",
+                   help="install for one session only; without an id, the session you run this from")
     g.add_argument("--route", metavar="MODEL", help="route subagents to this model alias, e.g. sonnet")
     g.add_argument("--route-types", default="general-purpose", help="subagent types to route, comma separated")
     g.add_argument("--route-via", choices=["env", "hook"], default="env",
@@ -182,6 +195,7 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("--route")
     h.add_argument("--route-types")
     h.add_argument("--route-via", choices=["env", "hook"], default="hook")
+    h.add_argument("--session")
     h.set_defaults(func=hook_cmd)
     return parser
 

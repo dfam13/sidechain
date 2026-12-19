@@ -135,12 +135,15 @@ Prices are USD per million tokens. Write prices default to 1.25x and 2x input, c
 ```sh
 sidechain guard install                  # output filter and after-break guard
 sidechain guard install --route sonnet   # plus subagent routing
+sidechain guard install --session        # only the Claude Code session you run it from
 sidechain guard status
 sidechain guard disable filter           # in this repo only; also route or return
 sidechain guard uninstall
 ```
 
 `--scope project` writes `.claude/settings.json` in the current repo instead, and `--scope local` writes `.claude/settings.local.json`. `--dry-run` prints the result without writing it. Your own settings and hooks are kept, and the first install leaves a backup next to the file. Restart Claude Code sessions after installing.
+
+`--session` limits the guard to one conversation. Run it from inside that session (or pass an id): the hooks go to `.claude/settings.local.json` in the current folder and do nothing in any other session. Remove it with `sidechain guard uninstall --scope local`.
 
 `disable` and `enable` take `--project PATH` to name another repo. They cover the filter, and routing when it runs with `--route-via hook`; env routing applies everywhere.
 

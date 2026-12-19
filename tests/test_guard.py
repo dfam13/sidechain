@@ -10,6 +10,7 @@ from unittest import mock
 
 from fixtures import Log, load
 from sidechain import guard
+from sidechain.cli import main
 from sidechain.install import install, installed, uninstall
 from sidechain.policies import guard_savings
 
@@ -136,6 +137,17 @@ class GuardTest(unittest.TestCase):
         marker = guard.read_markers()["s9"]
         self.assertEqual(marker["savers"], {"filter": True, "route": "sonnet"})
 
+    def test_one_session_only(self):
+        def run(sid):
+            out = io.StringIO()
+            event = {**self.bash("pytest", noisy()), "session_id": sid}
+            guard.run_hook("post-tool-use", session="mine", stdin=io.StringIO(json.dumps(event)), stdout=out)
+            return out.getvalue()
+        self.assertEqual(run("other"), "")
+        self.assertEqual(guard.read_markers(), {})
+        self.assertIn("updatedToolOutput", run("mine"))
+        self.assertEqual(set(guard.read_markers()), {"mine"})
+
     def test_hook_process(self):
         env = {**os.environ, "PYTHONPATH": SRC, "SIDECHAIN_HOME": str(self.home)}
         payload = json.dumps(self.bash("cargo test", noisy()))
@@ -184,6 +196,27 @@ class InstallTest(unittest.TestCase):
         install(self.path, route_to="sonnet", via="hook")
         self.assertNotIn("env", self.settings())
         self.assertIn("--route-via hook", " ".join(installed(self.path)))
+
+    def test_session_is_passed_to_every_hook(self):
+        install(self.path, session="abc")
+        self.assertEqual(len(installed(self.path)), 3)
+        self.assertTrue(all(h.endswith("--session abc") for h in installed(self.path)))
+        with self.assertRaises(ValueError):
+            install(self.path, route_to="sonnet", session="abc")
+
+    def test_session_install_stays_out_of_user_settings(self):
+        folder = Path(self.tmp.name)
+        env = {"CLAUDE_CONFIG_DIR": str(folder / "user"), "CLAUDE_CODE_SESSION_ID": "abc"}
+        here = os.getcwd()
+        os.chdir(folder)
+        try:
+            with mock.patch.dict(os.environ, env), mock.patch("sys.stdout", io.StringIO()) as out:
+                self.assertEqual(main(["guard", "install", "--session"]), 0)
+        finally:
+            os.chdir(here)
+        self.assertFalse((folder / "user").exists())
+        self.assertEqual(len(installed(folder / ".claude" / "settings.local.json")), 3)
+        self.assertIn("uninstall --scope local", out.getvalue())
 
     def test_env_conflict_is_refused(self):
         self.path.write_text(json.dumps({"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "haiku"}}), encoding="utf-8")
