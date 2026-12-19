@@ -72,6 +72,11 @@ class Log:
             rec["toolUseResult"] = {"agentId": agent_id}
         return self
 
+    def attach(self, rendered, **attachment):
+        rec = self._base("attachment")
+        rec["rendered"], rec["attachment"] = rendered, attachment
+        return self
+
     def compact(self):
         self._base("system")["subtype"] = "compact_boundary"
         return self

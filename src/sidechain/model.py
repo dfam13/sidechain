@@ -79,6 +79,7 @@ class Item:
     content_hash: Optional[str] = None
     text: Optional[str] = None
     src_req: Optional[int] = None
+    servers: Optional[Dict[str, int]] = None
     tokens: float = 0.0
     died: int = -1
     segment: int = 0
@@ -98,6 +99,7 @@ class Thread:
     prompts: List[Tuple[int, str]] = field(default_factory=list)
     limit_hits: List[str] = field(default_factory=list)
     limit_resets: List[str] = field(default_factory=list)
+    mcp_names: Dict[str, str] = field(default_factory=dict)
     base_cost: float = 0.0
     residual_cost: float = 0.0
 

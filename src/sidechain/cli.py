@@ -46,6 +46,7 @@ def audit(args) -> int:
     from .guard import read_events, read_markers
     from .ledger import price_sessions
     from .limits import plan_limits
+    from .mcp import unused_servers
     from .policies import guard_savings, model_switches, replay
     from .pricing import PriceBook
     from .report import render, summarize
@@ -77,7 +78,8 @@ def audit(args) -> int:
     limits = plan_limits(sessions, combined.saved / total if total else 0.0)
     compare = guard_comparison(sessions, read_markers())
     summary = summarize(sessions, book, policies, combined, top=args.top, redact=args.redact, guard=guard,
-                        limits=limits, compare=compare, switches=model_switches(sessions, book))
+                        limits=limits, compare=compare, switches=model_switches(sessions, book),
+                        mcp=unused_servers(sessions, total))
     print(f"done in {time.time() - started:.1f}s", file=sys.stderr)
     if args.json:
         print(json.dumps(summary, indent=2))
