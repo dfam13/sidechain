@@ -37,13 +37,16 @@ def _arg(args: List[str], flag: str) -> Optional[str]:
     return None
 
 
-def hook_groups(route_to: Optional[str] = None, route_types=ROUTE_TYPES, via: str = "env") -> dict:
-    route = ["--route", route_to, "--route-types", ",".join(route_types), "--route-via", via] if route_to else []
-    groups = {"PostToolUse": [{"matcher": "^(Bash|PowerShell)$", "hooks": [_handler(["post-tool-use", *route])]}],
-              "SessionStart": [{"hooks": [_handler(["session-start", *route])]}],
-              "UserPromptSubmit": [{"hooks": [_handler(["user-prompt-submit", *route])]}]}
+def hook_groups(route_to: Optional[str] = None, route_types=ROUTE_TYPES, via: str = "env",
+                session: Optional[str] = None) -> dict:
+    extra = ["--route", route_to, "--route-types", ",".join(route_types), "--route-via", via] if route_to else []
+    if session:
+        extra += ["--session", session]
+    groups = {"PostToolUse": [{"matcher": "^(Bash|PowerShell)$", "hooks": [_handler(["post-tool-use", *extra])]}],
+              "SessionStart": [{"hooks": [_handler(["session-start", *extra])]}],
+              "UserPromptSubmit": [{"hooks": [_handler(["user-prompt-submit", *extra])]}]}
     if route_to:
-        groups["PreToolUse"] = [{"matcher": "^(Agent|Task)$", "hooks": [_handler(["pre-tool-use", *route])]}]
+        groups["PreToolUse"] = [{"matcher": "^(Agent|Task)$", "hooks": [_handler(["pre-tool-use", *extra])]}]
     return groups
 
 
@@ -106,9 +109,11 @@ def _write(path: Path, settings: dict) -> None:
 
 
 def install(path: Path, route_to: Optional[str] = None, route_types=ROUTE_TYPES, via: str = "env",
-            dry_run: bool = False) -> dict:
+            session: Optional[str] = None, dry_run: bool = False) -> dict:
     env_route = route_to if route_to and via == "env" else None
-    settings = merged(_load(path), hook_groups(route_to, route_types, via), env_route)
+    if env_route and session:
+        raise ValueError("env routing can't be limited to one session; add --route-via hook")
+    settings = merged(_load(path), hook_groups(route_to, route_types, via, session), env_route)
     if not dry_run:
         _write(path, settings)
     return settings

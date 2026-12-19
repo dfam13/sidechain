@@ -366,12 +366,14 @@ def user_prompt_submit(event: dict, now: Optional[float] = None) -> Optional[dic
 
 
 def run_hook(name: str, route_to: Optional[str] = None, route_types: Iterable[str] = ROUTE_TYPES,
-             via: str = "env", stdin=None, stdout=None) -> int:
+             via: str = "env", session: Optional[str] = None, stdin=None, stdout=None) -> int:
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
     try:
         raw = stdin.buffer.read().decode("utf-8", "replace") if hasattr(stdin, "buffer") else stdin.read()
         event = json.loads(raw)
+        if session and event.get("session_id") != session:
+            return 0
         cwd = event.get("cwd")
         filter_on = saver_on("filter", cwd)
         route = route_to if route_to and (via == "env" or saver_on("route", cwd)) else None
