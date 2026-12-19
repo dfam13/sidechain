@@ -1,0 +1,43 @@
+name: release
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: test "v$(python -c 'import sys; sys.path.insert(0, "src"); import sidechain; print(sidechain.__version__)')" = "$TAG"
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+      - run: python -m unittest discover -s tests
+      - run: pip install build && python -m build
+      - run: gh release upload "$TAG" dist/*
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+  pypi:
+    needs: build
+    if: vars.PYPI == 'true'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1

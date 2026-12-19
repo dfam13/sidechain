@@ -1,0 +1,22 @@
+name: A number looks wrong
+description: The bill, a saving or a price doesn't match what you expect
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What looks wrong?
+      description: The number you got and the number you expected, and why.
+    validations: {required: true}
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: "`sidechain audit --redact` hashes names, paths and commands. Have a look before you paste it."
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      placeholder: sidechain 0.4.0, Claude Code 2.1.353, Windows 11
+    validations: {required: true}
