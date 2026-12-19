@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sidechain"
-version = "0.3.7"
-description = "Cut what your coding agent costs per finished task, with cache-exact accounting and a replay of your own history."
+version = "0.4.0"
+description = "See what a token saver would really take off your Claude Code bill, from your own history."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "dfam13" }]
 dependencies = []
-keywords = ["claude-code", "llm", "tokens", "cost", "prompt-caching", "agents"]
+keywords = ["claude", "claude-code", "llm", "tokens", "cost", "usage", "prompt-caching", "agents", "cli"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Environment :: Console",
@@ -21,6 +21,8 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://github.com/dfam13/sidechain"
+Issues = "https://github.com/dfam13/sidechain/issues"
+Changelog = "https://github.com/dfam13/sidechain/blob/main/CHANGELOG.md"
 
 [project.scripts]
 sidechain = "sidechain.cli:main"

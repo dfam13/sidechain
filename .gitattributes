@@ -1,0 +1,3 @@
+scripts/sidechain text eol=lf
+scripts/sidechain.cmd text eol=crlf
+*.png binary
