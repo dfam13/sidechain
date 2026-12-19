@@ -130,11 +130,14 @@ Prices are USD per million tokens. Write prices default to 1.25x and 2x input, c
 
   `--route-via hook` is narrower: it changes only general-purpose subagents started from Opus or Fable, by editing the Agent call. It stays off in auto mode, where Claude Code can reject a call a hook changed after review.
 
+- **Earlier compaction**, opt-in with `--compact 300k`. Claude Code already compacts near 400k tokens by default. Going lower only pays in very long sessions: replayed on my logs, 300k saved 2 to 4% more than the default, all of it from one session with 6,800 requests. Shorter sessions came out 1 to 4% more expensive, and each summary drops detail. It sets `autoCompactWindow` in the same settings file, so use `--scope local` in the repo that needs it. If you already set a window yourself, the install stops instead of overwriting it.
+
 - **After-break guard**, on by default. When you come back after the prompt cache expired (an hour for the main conversation) and the old context is large, the first prompt is stopped once with what it would cost: how many tokens get rewritten, the price, and the price of starting fresh with `/clear`. Send it again to go ahead, or `/compact` first to keep a summary. It never fires on slash commands or on turns Claude Code starts by itself, and only when starting fresh would save at least $0.30.
 
 ```sh
 sidechain guard install                  # output filter and after-break guard
 sidechain guard install --route sonnet   # plus subagent routing
+sidechain guard install --compact 300k --scope local   # compact earlier in this repo
 sidechain guard install --session        # only the Claude Code session you run it from
 sidechain guard status
 sidechain guard disable filter           # in this repo only; also route or return

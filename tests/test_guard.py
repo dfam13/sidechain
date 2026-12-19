@@ -1,3 +1,4 @@
+import argparse
 import io
 import json
 import os
@@ -10,7 +11,7 @@ from unittest import mock
 
 from fixtures import Log, load
 from sidechain import guard
-from sidechain.cli import main
+from sidechain.cli import main, parse_window
 from sidechain.install import install, installed, uninstall
 from sidechain.policies import guard_savings
 
@@ -217,6 +218,30 @@ class InstallTest(unittest.TestCase):
         self.assertFalse((folder / "user").exists())
         self.assertEqual(len(installed(folder / ".claude" / "settings.local.json")), 3)
         self.assertIn("uninstall --scope local", out.getvalue())
+
+    def test_compaction_window(self):
+        install(self.path, compact=300_000)
+        self.assertEqual(self.settings()["autoCompactWindow"], 300_000)
+        install(self.path, compact=250_000)
+        self.assertEqual(self.settings()["autoCompactWindow"], 250_000)
+        uninstall(self.path)
+        self.assertEqual(self.settings(), {"model": "opus", "hooks": {"PostToolUse": [self.mine]}})
+        with self.assertRaises(ValueError):
+            install(self.path, compact=300_000, session="abc")
+
+    def test_own_compaction_window_is_kept(self):
+        self.path.write_text(json.dumps({"autoCompactWindow": 500_000}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            install(self.path, compact=300_000)
+        install(self.path)
+        uninstall(self.path)
+        self.assertEqual(self.settings(), {"autoCompactWindow": 500_000})
+
+    def test_window_sizes(self):
+        self.assertEqual([parse_window(x) for x in ("300k", "1M", "250000")], [300_000, 1_000_000, 250_000])
+        for bad in ("300", "50k", "lots"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                parse_window(bad)
 
     def test_env_conflict_is_refused(self):
         self.path.write_text(json.dumps({"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "haiku"}}), encoding="utf-8")
