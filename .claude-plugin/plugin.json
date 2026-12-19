@@ -1,0 +1,10 @@
+{
+  "name": "sidechain",
+  "version": "0.4.0",
+  "description": "See what a token saver would really take off your Claude Code bill.",
+  "author": { "name": "dfam13" },
+  "homepage": "https://github.com/dfam13/sidechain",
+  "repository": "https://github.com/dfam13/sidechain",
+  "license": "Apache-2.0",
+  "keywords": ["tokens", "cost", "usage", "prompt-caching"]
+}

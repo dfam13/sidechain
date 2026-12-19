@@ -135,7 +135,7 @@ def card_cmd(args) -> int:
 
 def guard_cmd(args) -> int:
     from .guard import SAVERS, home, load_config, read_events, read_markers, set_saver
-    from .install import install, installed, settings_path, uninstall
+    from .install import install, installed, settings_path, temporary_run, uninstall
 
     if args.action in ("enable", "disable"):
         if not args.saver:
@@ -181,6 +181,10 @@ def guard_cmd(args) -> int:
     scope = args.scope or ("local" if session else "user")
     path = settings_path(scope)
     if args.action == "install":
+        if temporary_run() and not args.dry_run:
+            print(f"the guard needs a permanent install, and {temporary_run()} isn't one. Run:\n"
+                  "  pip install git+https://github.com/dfam13/sidechain\n  sidechain guard install", file=sys.stderr)
+            return 1
         types = tuple(t.strip() for t in args.route_types.split(",") if t.strip())
         try:
             settings = install(path, args.route, types, via=args.route_via, session=session,

@@ -22,6 +22,15 @@ def settings_path(scope: str, cwd: Optional[str] = None) -> Path:
     return folder / ("settings.local.json" if scope == "local" else "settings.json")
 
 
+def temporary_run() -> Optional[str]:
+    if os.environ.get("SIDECHAIN_PLUGIN"):
+        return "the plugin"
+    prefix = sys.prefix.replace("\\", "/")
+    if "/archive-v0/" in prefix or "/uv/cache/" in prefix:
+        return "uvx"
+    return "pipx run" if "/pipx/.cache/" in prefix or "/.cache/pipx/" in prefix else None
+
+
 def _handler(args: List[str]) -> dict:
     return {"type": "command", "command": sys.executable, "args": ["-m", "sidechain", "hook", *args],
             "timeout": TIMEOUT}

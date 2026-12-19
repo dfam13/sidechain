@@ -1,0 +1,12 @@
+{
+  "name": "sidechain",
+  "owner": { "name": "dfam13" },
+  "description": "See what a token saver would really take off your Claude Code bill.",
+  "plugins": [
+    {
+      "name": "sidechain",
+      "source": "./",
+      "description": "Prices your own Claude Code history and shows which savings are real for you. Runs locally."
+    }
+  ]
+}
