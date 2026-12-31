@@ -19,6 +19,14 @@ class PricingTest(unittest.TestCase):
         self.assertIsNone(book.lookup("gpt-5"))
         self.assertIn("gpt-5", book.unknown)
 
+    def test_point_releases_do_not_use_an_older_price(self):
+        book = PriceBook()
+        for model, inp, read in (("claude-opus-5-6", 4, 0.2), ("claude-sonnet-5-6", 2, 0.1), ("claude-opus-4-5", 5, 0.5),
+                                 ("claude-opus-4-1-20250805", 15, 1.5), ("claude-sonnet-4-5-20250929", 3, 0.3)):
+            price = book.lookup(model)
+            self.assertEqual((price.input, price.cache_read), (inp, read), model)
+        self.assertEqual(book.fallbacks, {})
+
     def test_cost_parts(self):
         price = PriceBook().lookup("claude-opus-5-5")
         parts = cost_parts(price, Usage(input=1000, write_5m=1000, write_1h=1000, read=1000, output=1000,

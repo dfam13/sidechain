@@ -1,6 +1,6 @@
 # How the numbers are computed
 
-**Requests.** Each billed model call is priced from its `usage` block at that model's list price (see [`pricing.py`](../src/sidechain/pricing.py), as of 2026-11-03): uncached input, cache writes by TTL, cache reads, output, and web search requests. Claude Code splits one response over several log lines; they are counted once. Dollars are API list prices. On a Pro or Max plan you don't pay them, but they're a good proxy for how fast you use up your limits.
+**Requests.** Each billed model call is priced from its `usage` block at that model's list price (see [`pricing.py`](../src/sidechain/pricing.py), as of 2026-12-31): uncached input, cache writes by TTL, cache reads, output, and web search requests. Claude Code splits one response over several log lines; they are counted once. Dollars are API list prices. On a Pro or Max plan you don't pay them, but they're a good proxy for how fast you use up your limits.
 
 **Context lifetime.** Each piece of content costs its token count times the write price at the request where it first appears, plus the read price on every later request in the same context window. A window ends at compaction or when the context suddenly shrinks. Token counts are estimated from text length and reconciled against what each request actually wrote to the cache. What the first request of a window carries beyond that (system prompt, tool definitions, CLAUDE.md) is fixed overhead, and whatever the estimates miss is shown as unattributed.
 

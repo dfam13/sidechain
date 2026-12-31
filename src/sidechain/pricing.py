@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Optional
 
-AS_OF = "2026-11-03"
+AS_OF = "2026-12-31"
 WRITE_5M = 1.25
 WRITE_1H = 2.0
 WEB_SEARCH = 10.0 / 1000
@@ -39,14 +39,19 @@ PRICES: Dict[str, Price] = {
     "claude-mythos-5-1": _p(10, 50, 0.25),
     "claude-fable-5": _p(10, 50, 1.00),
     "claude-mythos-5": _p(10, 50, 1.00),
+    "claude-opus-5-6": _p(4, 20, 0.20),
     "claude-opus-5-5": _p(4, 20, 0.20),
     "claude-opus-5": _p(5, 25, 0.50),
     "claude-opus-4-8": _p(5, 25, 0.50),
     "claude-opus-4-7": _p(5, 25, 0.50),
     "claude-opus-4-6": _p(5, 25, 0.50),
+    "claude-opus-4-5": _p(5, 25, 0.50),
+    "claude-opus-4-1": _p(15, 75, 1.50),
+    "claude-sonnet-5-6": _p(2, 10, 0.10),
     "claude-sonnet-5-5": _p(2, 10, 0.10),
     "claude-sonnet-5": _p(2, 10, 0.20),
     "claude-sonnet-4-6": _p(3, 15, 0.30),
+    "claude-sonnet-4-5": _p(3, 15, 0.30),
     "claude-haiku-5-5": _p(0.10, 0.50, 0.01, long_threshold=100_000, long_tier=_p(0.50, 2.50, 0.05)),
     "claude-haiku-4-5": _p(1, 5, 0.10),
 }
@@ -55,8 +60,8 @@ ASSUMED_READ = {"claude-sonnet-5"}
 FAMILY = [
     ("mythos", "claude-mythos-5-2"),
     ("fable", "claude-fable-5-2"),
-    ("opus", "claude-opus-5-5"),
-    ("sonnet", "claude-sonnet-5-5"),
+    ("opus", "claude-opus-5-6"),
+    ("sonnet", "claude-sonnet-5-6"),
     ("haiku", "claude-haiku-5-5"),
 ]
 
