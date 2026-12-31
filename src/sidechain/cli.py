@@ -15,8 +15,10 @@ from . import __version__
 def parse_since(value: str) -> str:
     m = re.fullmatch(r"(\d+)\s*([hdw])", value.strip())
     if not m:
+        # Python 3.10 reads neither 20261101 nor a final Z.
+        text = re.sub(r"^(\d{4})(\d\d)(\d\d)\b", r"\1-\2-\3", value.strip())
         try:
-            when = datetime.fromisoformat(value.strip())
+            when = datetime.fromisoformat(re.sub(r"[zZ]$", "+00:00", text))
         except ValueError:
             raise argparse.ArgumentTypeError("use 30d, 12h, 2w or a date like 2026-11-01")
         return (when.astimezone(timezone.utc) if when.tzinfo else when).strftime("%Y-%m-%dT%H:%M:%S")

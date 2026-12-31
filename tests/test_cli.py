@@ -133,7 +133,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
 
     def test_since(self):
-        for value in ("2026-11-01", "20261101", "2026-11-01T02:00:00+02:00"):
+        for value in ("2026-11-01", "20261101", "2026-11-01T00:00:00Z", "2026-11-01T02:00:00+02:00"):
             self.assertEqual(parse_since(value), "2026-11-01T00:00:00", value)
         self.assertRegex(parse_since("7d"), r"^\d{4}-\d{2}-\d{2}T")
         with self.assertRaises(argparse.ArgumentTypeError):
