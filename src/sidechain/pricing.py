@@ -12,6 +12,7 @@ WRITE_1H = 2.0
 WEB_SEARCH = 10.0 / 1000
 FAST = 2.0
 IN_REGION = 1.1
+US_GOV = 1.2
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,7 @@ PRICES: Dict[str, Price] = {
     "claude-mythos-5-1": _p(10, 50, 0.25),
     "claude-fable-5": _p(10, 50, 1.00),
     "claude-mythos-5": _p(10, 50, 1.00),
+    "claude-mythos-preview": _p(25, 125, 2.50),
     "claude-opus-5-6": _p(4, 20, 0.20),
     "claude-opus-5-5": _p(4, 20, 0.20),
     "claude-opus-5": _p(5, 25, 0.50),
@@ -78,7 +80,7 @@ FAMILY = [
 
 _ID = re.compile(r"claude-[a-z0-9.-]+")
 _SUFFIX = re.compile(r"(-v\d+|-latest|-0|-\d{8})$")
-_REGION = re.compile(r"(^|[/:])(?!(?:global|us-gov)\.)[a-z-]+\.anthropic\.claude")
+_REGION = re.compile(r"(?:^|[/:])(?!global\.)([a-z-]+\.)?anthropic\.claude")
 
 
 def normalize_model(model: str) -> str:
@@ -135,6 +137,8 @@ class PriceBook:
             return self._cache[model]
         m = normalize_model(model)
         price = self.prices.get(m)
+        if price is None and m.endswith("-fast") and m[:-5] in FAST_MODELS:
+            price = self.prices[m[:-5]].times(FAST)
         if price is None:
             for key in sorted(self.prices, key=len, reverse=True):
                 if re.match(re.escape(key) + r"-(?!\d)", m):
@@ -149,8 +153,10 @@ class PriceBook:
                     break
         if price is None:
             self.unknown[model] = self.unknown.get(model, 0) + 1
-        elif _REGION.search(model.lower()) and m not in self.own | ONE_PRICE_EVERYWHERE:
-            price = price.times(IN_REGION)
+        elif m not in self.own | ONE_PRICE_EVERYWHERE:
+            region = _REGION.search(model.lower())
+            if region:
+                price = price.times(US_GOV if region.group(1) == "us-gov." else IN_REGION)
         self._cache[model] = price
         return price
 

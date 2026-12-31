@@ -38,8 +38,10 @@ class PricingTest(unittest.TestCase):
     def test_regional_endpoints_cost_more(self):
         book = PriceBook()
         for model, inp in (("us.anthropic.claude-opus-4-6-v1", 5.5), ("eu.anthropic.claude-opus-4-6-v1", 5.5),
-                           ("global.anthropic.claude-opus-4-6-v1", 5), ("anthropic.claude-opus-4-6-v1", 5),
-                           ("us-gov.anthropic.claude-opus-4-6-v1", 5),
+                           ("global.anthropic.claude-opus-4-6-v1", 5), ("anthropic.claude-opus-4-6-v1", 5.5),
+                           ("us-gov.anthropic.claude-opus-4-6-v1", 6), ("anthropic/claude-opus-4-6", 5),
+                           ("arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-opus-4-6-v1", 5.5),
+                           ("claude-opus-5-5-fast", 8), ("claude-mythos-preview", 25),
                            ("us.anthropic.claude-sonnet-4-20250514-v1:0", 3)):
             self.assertAlmostEqual(book.lookup(model).input, inp, msg=model)
 

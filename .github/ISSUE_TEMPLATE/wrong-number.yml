@@ -12,11 +12,11 @@ body:
     id: output
     attributes:
       label: Output
-      description: "`sidechain audit --redact` hashes names, paths and commands. Have a look before you paste it."
+      description: "`sidechain audit --redact` hashes names, paths and commands. Read it before you paste it, and never paste raw logs."
       render: text
   - type: input
     id: version
     attributes:
       label: Versions
-      placeholder: sidechain 0.4.0, Claude Code 2.1.353, Windows 11
+      placeholder: sidechain 0.4.3, Claude Code 2.1.353, Windows 11
     validations: {required: true}

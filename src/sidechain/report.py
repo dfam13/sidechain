@@ -272,7 +272,7 @@ def render(r: dict, color: bool = True) -> str:
     both = r.get("replay_with_trades")
     if both and both["saved"] > comb["saved"]:
         out.append(f"  {'With quality trades'.ljust(50)}{both['share'] * 100:6.1f}%  {money(both['saved']).rjust(12)}")
-    out.append(dim("  First-order: assumes the agent acts the same with leaner context. exact = priced from"))
+    out.append(dim("  First-order: assumes the agent acts the same with leaner context. No label = priced from"))
     out.append(dim("  your logs, upper bound = best case, estimate = assumed reduction. A quality trade hands"))
     out.append(dim("  work to a smaller model, so it is left out of the same-quality figure."))
 

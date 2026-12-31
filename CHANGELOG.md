@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Bedrock: `us-gov.` ids cost 20% more, and ids without a prefix are priced as single-region (10% more).
+- Prices for Claude Mythos Preview and for Foundry's `-fast` ids.
+- The docs say more clearly what is assumed: savings are a best case for the logged requests, and plan limits are not published.
+
 ## 0.4.3
 
 Totals and savings can differ from earlier versions, for the reasons below.

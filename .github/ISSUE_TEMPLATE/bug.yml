@@ -6,11 +6,11 @@ body:
     id: what
     attributes:
       label: What happened?
-      description: The command you ran and what it printed. For the guard, add the last lines of ~/.sidechain/errors.log.
+      description: The command you ran and what it printed. For the guard, add the last lines of ~/.sidechain/errors.log, without private paths or text.
     validations: {required: true}
   - type: input
     id: version
     attributes:
       label: Versions
-      placeholder: sidechain 0.4.0, Python 3.12, Claude Code 2.1.353, macOS 15
+      placeholder: sidechain 0.4.3, Python 3.12, Claude Code 2.1.353, macOS 15
     validations: {required: true}
