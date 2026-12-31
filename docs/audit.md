@@ -91,3 +91,9 @@ Prices are USD per million tokens. Write prices default to 1.25x and 2x input, c
   "claude-opus-5-5": {"input": 4, "output": 20, "cache_read": 0.2}
 }
 ```
+
+## Bedrock and Vertex prices
+
+For scoped provider-specific estimates, use the ready-made JSON overrides in
+[pricing/README.md](../pricing/README.md). The guide lists supported models,
+region/endpoint assumptions, primary price sources and limitations.
