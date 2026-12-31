@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Dict, Iterable, List, Optional
 
-from .ledger import CHARS_PER_TOKEN, SHELL_TOOLS
+from .ledger import SHELL_TOOLS, prose_tokens
 from .model import Session
 
 CUTS = {"replies": 0.50, "shell": 0.90, "tools": 0.85}
@@ -21,8 +21,7 @@ def spend_by_kind(sessions: Iterable[Session]) -> Dict[str, float]:
                     if it.tool in SHELL_TOOLS:
                         spent["shell"] += it.lifetime_cost
             for q in t.requests:
-                prose = min(q.usage.output, q.text_chars / CHARS_PER_TOKEN)
-                spent["replies"] += prose * (q.out_rate + carried.get(q.index, 0.0))
+                spent["replies"] += prose_tokens(q) * (q.out_rate + carried.get(q.index, 0.0))
     return spent
 
 

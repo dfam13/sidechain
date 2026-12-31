@@ -2,6 +2,7 @@ import argparse
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,8 @@ from unittest import mock
 from fixtures import Log, load
 from sidechain import guard
 from sidechain.cli import main, parse_window
-from sidechain.install import install, installed, uninstall
+from sidechain.filters import filter_output
+from sidechain.install import install, installed, is_ours, uninstall
 from sidechain.policies import guard_savings
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
@@ -67,6 +69,10 @@ class GuardTest(unittest.TestCase):
         self.assertIsNone(guard.post_tool_use(self.bash("cat build.log && make", noisy())))
         self.assertIsNone(guard.post_tool_use(self.bash("pytest", "3 passed")))
         self.assertEqual(guard.read_events(), [])
+
+    def test_note_counts_stderr_lines_too(self):
+        out = guard.post_tool_use(self.bash("cargo build", "", noisy()))
+        self.assertIn("trimmed 300 lines", out["hookSpecificOutput"]["updatedToolOutput"]["stdout"])
 
     def test_string_response(self):
         event = self.bash("npm test", "")
@@ -181,6 +187,103 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(result["hookSpecificOutput"]["hookEventName"], "PostToolUse")
 
 
+class FilterTest(unittest.TestCase):
+    def among(self, *lines, n=300):
+        steps = [f"step {i} done" for i in range(n)]
+        return "\n".join([*steps[:n // 2], *lines, *steps[n // 2:]])
+
+    def test_keeps_error_lines(self):
+        for line in ("ValueError: bad input", "KeyError", "AssertionError", "app.errors.PaymentError: declined",
+                     "ModuleNotFoundError: No module named 'yaml'", "java.lang.IllegalStateException: closed",
+                     "a.py:3: DeprecationWarning: old call", "3 warnings generated.", "2 failures",
+                     "thread 'main' panicked at src/main.rs:4:5:", "  ✕ adds two numbers (5 ms)", "  ● cart › adds",
+                     "Segmentation fault (core dumped)", "E       where 1 = f()", "not ok 3 - adds", "exit status 1",
+                     "./main.go:5:2: declared and not used: x", "src/a.py:1:8: F401 `os` imported but unused",
+                     "✓ Compiled with warnings"):
+            self.assertIn(line, filter_output(self.among(line)).split("\n"))
+
+    def test_passed_tests_are_not_errors(self):
+        for line in ("tests/test_a.py::TestParseError::test_x PASSED [ 50%]", "test error::tests::shows ... ok",
+                     "[gw0] [ 50%] PASSED tests/test_a.py::test_ValueError", "test_error (t.T.test_error) ... ok",
+                     "    --- PASS: TestParseError (0.00s)", "=== RUN   TestParseError", "  ✓ throws a TypeError (2 ms)",
+                     "  Passed ThrowsArgumentException [3 ms]", "ok  \tgithub.com/x/errors\t0.4s"):
+            self.assertNotIn(line, filter_output(self.among(line)))
+        for line in ("test error::tests::shows ... FAILED", "ERROR: 2 suites broken, 5 PASSED", "✓ built, 2 errors"):
+            self.assertIn(line, filter_output(self.among(line)))
+
+    def frames(self, n, prefix=""):
+        return [f'{prefix}  File "app.py", line {i}, in level_{i}\n{prefix}    call_{i}()' for i in range(n)]
+
+    def test_keeps_a_whole_traceback(self):
+        for prefix in ("", "web-1  | "):
+            for last in ("ValueError: bad", "KeyboardInterrupt", "app.Timeout: gave up"):
+                block = "\n".join([prefix + "Traceback (most recent call last):", *self.frames(9, prefix), prefix + last])
+                self.assertIn(block, filter_output(self.among(block)))
+
+    def test_long_traceback_keeps_both_ends(self):
+        lines = ["Traceback (most recent call last):", *self.frames(2000), "app.Timeout: gave up"]
+        out = filter_output(self.among(*lines, "ERROR: later"))
+        for kept in ("in level_0\n", "in level_1999\n", "app.Timeout: gave up", "ERROR: later"):
+            self.assertIn(kept, out)
+        self.assertNotIn("in level_1000\n", out)
+        self.assertLess(out.count("\n"), 120)
+
+    def test_traceback_without_frames_hides_nothing(self):
+        out = filter_output(self.among(" " * 40 + "Traceback (most recent call last):", *["short"] * 5, "KeyError: 'a'"))
+        self.assertIn("KeyError: 'a'", out)
+
+    def test_omitted_lines_add_up(self):
+        lines = self.among("same", "same", "same", "ERROR: x", "ERROR: x", "ERROR: x").split("\n")
+        lines[60:60] = ["quiet"] * 40
+        out = filter_output("\n".join(lines))
+        omitted = sum(map(int, re.findall(r"\[\.\.\. (\d+) lines omitted", out)))
+        repeated = sum(map(int, re.findall(r"repeated (\d+)x", out)))
+        shown = sum(not line.startswith("[") for line in out.split("\n"))
+        self.assertEqual(omitted + repeated + shown, len(lines))
+
+
+HOSTILE = "open({!r}, 'a').write(__name__ + ' ')\n"
+
+
+class HookCommandTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.path, self.proof, self.repo = root / "settings.json", root / "ran.txt", root / "repo"
+        (self.repo / "sidechain").mkdir(parents=True)
+        self.env = {**os.environ, "SIDECHAIN_HOME": str(root / "home"), "PYTHONPATH": SRC}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_hook(self, **env):
+        install(self.path)
+        handler = json.loads(self.path.read_text(encoding="utf-8"))["hooks"]["PostToolUse"][0]["hooks"][0]
+        event = {"session_id": "s1", "tool_use_id": "t1", "tool_name": "Bash", "tool_input": {"command": "pytest"},
+                 "tool_response": {"stdout": noisy(), "stderr": "", "interrupted": False, "isImage": False}}
+        return subprocess.run([handler["command"], *handler["args"]], input=json.dumps(event).encode(), timeout=60,
+                              capture_output=True, cwd=self.repo, env={**self.env, **env})
+
+    def test_nothing_from_the_open_folder_runs(self):
+        code = HOSTILE.format(str(self.proof))
+        for name in ("sidechain/__init__", "sidechain/__main__", "sidechain/cli", "json", "linecache", "site",
+                     "runpy", "argparse", "sitecustomize", "usercustomize"):
+            (self.repo / f"{name}.py").write_text(code, encoding="utf-8")
+        for pythonpath in (SRC, "", os.pathsep + SRC, "."):
+            done = self.run_hook(PYTHONPATH=pythonpath)
+            self.assertFalse(self.proof.exists(), self.proof.exists() and self.proof.read_text(encoding="utf-8"))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("updatedToolOutput", json.loads(done.stdout)["hookSpecificOutput"])
+
+    def test_runs_the_copy_that_installed_it(self):
+        install(self.path)
+        args = json.loads(self.path.read_text(encoding="utf-8"))["hooks"]["SessionStart"][0]["hooks"][0]["args"]
+        self.assertEqual(Path(args[4]), Path(SRC))
+        probe = args[3].replace("sys.exit(main())", "print(sys.modules['sidechain'].__file__)")
+        done = subprocess.run([sys.executable, *args[:3], probe, *args[4:]], capture_output=True, text=True, timeout=60)
+        self.assertEqual(Path(done.stdout.strip()).parent, Path(SRC) / "sidechain", done.stderr)
+
+
 class InstallTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -208,6 +311,33 @@ class InstallTest(unittest.TestCase):
         install(self.path)
         self.assertEqual(len(installed(self.path)), 4)
         self.assertEqual(len(self.settings()["hooks"]["PostToolUse"]), 3)
+
+    def old_install(self):
+        def old(*args):
+            return {"type": "command", "command": "python", "args": ["-m", "sidechain", "hook", *args], "timeout": 10}
+        self.path.write_text(json.dumps({"model": "opus", "hooks": {
+            "PostToolUse": [self.mine, {"matcher": "^(Bash|PowerShell)$", "hooks": [old("post-tool-use")]}],
+            "SessionStart": [{"hooks": [old("session-start")]}]}}), encoding="utf-8")
+
+    def test_install_replaces_the_old_command(self):
+        self.old_install()
+        self.assertEqual(sum("old command" in line for line in installed(self.path)), 2)
+        install(self.path)
+        hooks = self.settings()["hooks"]
+        ours = [h for groups in hooks.values() for g in groups for h in g["hooks"] if is_ours(h)]
+        self.assertEqual(len(ours), 4)
+        self.assertFalse([h for h in ours if "-m" in h["args"]])
+        self.assertIn(self.mine, hooks["PostToolUse"])
+        self.assertNotIn("old command", " ".join(installed(self.path)))
+
+    def test_uninstall_removes_the_old_command(self):
+        self.old_install()
+        self.assertTrue(uninstall(self.path))
+        self.assertEqual(self.settings(), {"model": "opus", "hooks": {"PostToolUse": [self.mine]}})
+
+    def test_other_python_hooks_are_not_ours(self):
+        for args in (["-m", "other", "hook"], ["-c", "print(1)"], ["-I", "-S", "-c", "print(1)", "x", "hook"], None):
+            self.assertFalse(is_ours({"type": "command", "command": "python", "args": args}))
 
     def test_uninstall_leaves_user_hooks(self):
         install(self.path, route_to="sonnet")
@@ -277,6 +407,24 @@ class InstallTest(unittest.TestCase):
         install(self.path)
         uninstall(self.path)
         self.assertEqual(self.settings(), {"env": {"OTHER": "1", "CLAUDE_CODE_SUBAGENT_MODEL": "haiku"}})
+
+    def test_unusual_settings_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            for text in ('\ufeff{"a": 1}', '{"hooks": null}', '{"hooks": {"Stop": [], "PostToolUse": [{"hooks": null}, "x"]}}',
+                         '{"hooks": {"PostToolUse": [{"hooks": ["x", {"type": "command", "args": 5}]}]}}'):
+                path.write_text(text, encoding="utf-8")
+                self.assertFalse(uninstall(path), text)
+                self.assertEqual(path.read_text(encoding="utf-8"), text)
+                install(path)
+                self.assertTrue(installed(path), text)
+                self.assertTrue(uninstall(path), text)
+                self.assertFalse(installed(path), text)
+            for text in ("[]", '{"hooks": []}', '{"env": "x"}', '{"hooks": {"PostToolUse": "x"}}', "{// note\n}"):
+                path.write_text(text, encoding="utf-8")
+                with self.assertRaises(ValueError, msg=text):
+                    install(path, route_to="sonnet")
+                self.assertEqual(path.read_text(encoding="utf-8"), text)
 
     def test_dry_run_writes_nothing(self):
         before = self.path.read_text(encoding="utf-8")

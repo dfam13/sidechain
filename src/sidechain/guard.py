@@ -55,9 +55,11 @@ def read_events(path: Optional[Path] = None) -> List[dict]:
     with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             try:
-                events.append(json.loads(line))
+                event = json.loads(line)
             except ValueError:
                 continue
+            if isinstance(event, dict):
+                events.append(event)
     return events
 
 
@@ -161,8 +163,8 @@ def _save_full(event: dict, text: str) -> Path:
     return path
 
 
-def _note(before: str, path: Path) -> str:
-    lines = before.count("\n") + 1
+def _note(texts: Iterable[str], path: Path) -> str:
+    lines = sum(t.count("\n") + 1 for t in texts if t)
     return (f"\n[sidechain: trimmed {lines} lines to head, tail and error lines. "
             f"Full output: {path}]")
 
@@ -193,7 +195,7 @@ def post_tool_use(event: dict) -> Optional[dict]:
     full = "\n".join(f"--- {k} ---\n{v}" if k else v for k, v in fields.items() if v)
     path = _save_full(event, full)
     main = "stdout" if isinstance(resp, dict) else ""
-    trimmed[main] += _note(fields[main], path)
+    trimmed[main] += _note(fields.values(), path)
     if isinstance(resp, dict):
         output = {**resp, **trimmed}
     else:

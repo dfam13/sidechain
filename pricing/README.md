@@ -42,12 +42,14 @@ not a provider-wide model catalogue.
 
 ## Limits
 
-- Use one provider tariff per run. Normalization discards Bedrock region/global
-  prefixes, so one override file cannot price mixed regional/global histories
-  accurately. Vertex date suffixes and AWS versioned IDs resolve through the
-  existing normalization/prefix matching; version fallback is still reported.
+- Use one provider tariff per run. A price from these files applies to
+  both regional and global Bedrock IDs, so one override file cannot price mixed
+  regional/global histories accurately. Vertex date suffixes and AWS versioned IDs
+  are matched to their model. The report says when another model's price is used.
 - Overrides **merge** with built-in Anthropic prices. Models absent from these
   files retain built-in/family-fallback pricing, not an unsupported-model error.
+  Built-in prices add 10% for most regional Bedrock IDs, but not for regional
+  Vertex endpoints. Prices from these files are used without that 10%.
   Filter logs to the covered models before interpreting a result as provider-priced.
 - The JSON loader cannot express context-tier thresholds, service tiers, batch
   discounts or provider tool fees. These files do not cover them. In particular,

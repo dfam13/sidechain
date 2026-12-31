@@ -7,7 +7,7 @@ from typing import Dict, List
 
 from .model import Session
 from .policies import PolicyResult
-from .pricing import AS_OF, ASSUMED_READ, PriceBook, normalize_model
+from .pricing import AS_OF, PriceBook, normalize_model
 
 
 def money(x: float) -> str:
@@ -30,6 +30,10 @@ def _redact(s: str, on: bool) -> str:
     if not on or not s:
         return s
     return "#" + hashlib.sha1(s.encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def _redact_label(label: str, on: bool) -> str:
+    return f"mcp:{_redact(label[4:], on)}" if label.startswith("mcp:") else label
 
 
 def _redact_projects(compare, redact: bool):
@@ -57,8 +61,10 @@ def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyRes
     cats: Dict[str, List[float]] = defaultdict(lambda: [0.0, 0.0])
     n_req = cold = 0
     thinking = sub_cost = base = residual = 0.0
-    items = []
+    items, billed, times = [], set(), []
     for s in sessions:
+        if s.background_cost or book.unknown.keys() & s.reported_usage.keys():
+            billed.update(s.reported_usage)
         name = s.title or s.session_id[:8]
         for k, v in s.background.items():
             background[k] += v
@@ -68,7 +74,12 @@ def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyRes
             base += t.base_cost
             residual += t.residual_cost
             for q in t.requests:
+                if not q.counted:
+                    continue
                 n_req += 1
+                billed.add(q.model)
+                if q.timestamp:
+                    times.append(q.timestamp)
                 cold += q.cold
                 for k, v in q.parts.items():
                     parts[k] += v
@@ -77,7 +88,7 @@ def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyRes
             for it in t.items:
                 c = cats[it.label]
                 c[0] += it.lifetime_cost
-                c[1] += it.tokens
+                c[1] += it.tokens if it.rate_sum else 0
                 if it.lifetime_cost > 0:
                     items.append((it.lifetime_cost, it.label, it.detail, it.tokens, it.carried, name))
     transcript = sum(parts.values())
@@ -88,34 +99,38 @@ def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyRes
     code = [t for t in tasks if t.is_code]
     verified = [t for t in code if t.verified]
     code_cost = sum(t.cost for t in code)
-    reported = [s for s in sessions if s.reported_cost]
-    first = min((s.first_ts for s in sessions if s.first_ts), default="")
-    last = max((s.last_ts for s in sessions if s.last_ts), default="")
+    reported = [s for s in sessions if s.reported_cost and s.complete]
+    unlisted = {normalize_model(m) for m in {*book.unknown, *book.fallbacks}}
+
+    def model_name(m: str) -> str:
+        """An id that isn't in the price list can hold an account number."""
+        return _redact(m, redact and normalize_model(m) in unlisted)
 
     return {
         "prices_as_of": AS_OF,
         "sessions": len(sessions),
         "requests": n_req,
         "cold_requests": cold,
-        "range": [first[:10], last[:10]],
+        "range": [min(times, default="")[:10], max(times, default="")[:10]],
         "total": total,
         "components": dict(parts),
         "reasoning": thinking,
         "background": {"total": bg, "components": dict(background)},
         "subagents": sub_cost,
-        "models": dict(sorted(models.items(), key=lambda kv: -kv[1])),
-        "assumed_read_prices": sorted(m for m in models if m in ASSUMED_READ),
-        "unknown_models": dict(book.unknown),
+        "models": {model_name(m): c for m, c in sorted(models.items(), key=lambda kv: -kv[1])},
+        "unknown_models": {model_name(m): n for m, n in book.unknown.items() if m in billed},
+        "guessed_models": {model_name(normalize_model(m)): k for m, k in book.fallbacks.items() if m in billed},
+        "no_fast_price": sorted({normalize_model(m) for m in book.no_fast & billed}),
         "context": {
-            "categories": sorted(({"label": k, "cost": v[0], "tokens": v[1]} for k, v in cats.items()),
+            "categories": sorted(({"label": _redact_label(k, redact), "cost": v[0], "tokens": v[1]} for k, v in cats.items()),
                                  key=lambda x: -x["cost"]),
             "fixed_overhead": base,
             "unattributed": residual,
         },
         "top_items": [
-            {"cost": c, "label": lab, "detail": _redact(det, redact), "tokens": tk, "carried": car,
+            {"cost": c, "label": _redact_label(lab, redact), "detail": _redact(det, redact), "tokens": tk, "carried": car,
              "session": _redact(sess, redact)}
-            for c, lab, det, tk, car, sess in heapq.nlargest(top, items)
+            for c, lab, det, tk, car, sess in heapq.nlargest(top, items, key=lambda x: x[0])
         ],
         "tasks": {
             "total": len(tasks),
@@ -129,13 +144,12 @@ def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyRes
         "replay": [
             {"key": p.key, "name": p.name, "kind": p.kind, "trade": p.trade, "saved": p.saved,
              "share": p.saved / total if total else 0.0, "tokens": p.tokens, "count": p.count,
-             "examples": [{"saved": a, "label": b, "detail": _redact(c, redact)} for a, b, c in p.examples]}
+             "examples": [{"saved": a, "label": _redact_label(b, redact), "detail": _redact(c, redact)} for a, b, c in p.examples]}
             for p in policies
         ],
         "replay_combined": {"saved": combined.saved, "share": combined.saved / total if total else 0.0},
-        "replay_with_trades": {"saved": combined.saved + sum(p.saved for p in policies if p.trade),
-                               "share": (combined.saved + sum(p.saved for p in policies if p.trade)) / total
-                               if total else 0.0},
+        "replay_with_trades": {"saved": combined.with_trades,
+                               "share": combined.with_trades / total if total else 0.0},
         "guard": guard,
         "limits": limits,
         "switches": switches,
@@ -145,6 +159,7 @@ def summarize(sessions: List[Session], book: PriceBook, policies: List[PolicyRes
             "sessions": len(reported),
             "claude_code": sum(s.reported_cost for s in reported),
             "sidechain": sum(s.total_cost for s in reported),
+            "in_logs": sum(s.cost for s in reported),
         } if reported else None,
     }
 
@@ -160,6 +175,15 @@ class _Style:
 def _bar(frac: float, width: int = 20) -> str:
     n = max(0, min(width, round(frac * width)))
     return "█" * n + "·" * (width - n)
+
+
+def price_notes(r: dict) -> List[str]:
+    notes = [f"no listed price for {m}, so the price of {k} is used" for m, k in r["guessed_models"].items()]
+    if r["unknown_models"]:
+        notes.append("no price for " + ", ".join(r["unknown_models"]) + " (counted as $0, set one with --pricing)")
+    if r["no_fast_price"]:
+        notes.append("no listed fast mode price for " + ", ".join(r["no_fast_price"]) + ", so the standard one is used")
+    return notes
 
 
 def render(r: dict, color: bool = True) -> str:
@@ -258,7 +282,7 @@ def render(r: dict, color: bool = True) -> str:
         heading("GUARD", "measured on sessions where sidechain guard was on")
         f, rt = g["filtered"], g["routed"]
         if f["count"]:
-            out.append(f"  trimmed {f['count']} outputs ({tokens(f['chars'] / 3.6)} tokens)"
+            out.append(f"  trimmed {f['count']} outputs ({tokens(f['tokens'])} tokens)"
                        f"{'':<18}{green(money(f['saved']).rjust(12))}")
         if rt["count"]:
             out.append(f"  routed {rt['count']} subagents to a cheaper model{'':<16}{green(money(rt['saved']).rjust(12))}")
@@ -343,13 +367,10 @@ def render(r: dict, color: bool = True) -> str:
     notes = []
     cc = r.get("claude_code_reported")
     if cc:
-        diff = (cc["sidechain"] - cc["claude_code"]) / cc["claude_code"] * 100 if cc["claude_code"] else 0
-        notes.append(f"Claude Code's own cost record for {cc['sessions']} sessions: {money(cc['claude_code'])}, "
-                     f"Sidechain: {money(cc['sidechain'])} ({diff:+.1f}%)")
-    if r["assumed_read_prices"]:
-        notes.append("cache-read price assumed at 0.1x input for " + ", ".join(r["assumed_read_prices"]))
-    if r["unknown_models"]:
-        notes.append("no price for " + ", ".join(r["unknown_models"]) + " (counted as $0)")
+        share = cc["in_logs"] / cc["claude_code"] * 100
+        notes.append(f"Claude Code recorded {money(cc['claude_code'])} for {cc['sessions']} sessions. The requests in "
+                     f"their logs come to {money(cc['in_logs'])} ({share:.1f}%)")
+    notes += price_notes(r)
     if notes:
         out.append("")
         out.extend(dim("note: " + n) for n in notes)
@@ -388,5 +409,6 @@ def render_check(r: dict, color: bool = True) -> str:
     if not r["advice"]:
         out.append("  Nothing worth changing. Your sessions are already lean.")
     out.append("")
+    out.extend(dim("note: " + n) for n in price_notes(r))
     out.append(dim("full report: sidechain audit · your own numbers: --replies 65 --shell 60 · share it: sidechain card"))
     return "\n".join(out)

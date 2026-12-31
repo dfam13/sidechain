@@ -10,6 +10,8 @@ AS_OF = "2026-12-31"
 WRITE_5M = 1.25
 WRITE_1H = 2.0
 WEB_SEARCH = 10.0 / 1000
+FAST = 2.0
+IN_REGION = 1.1
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,12 @@ class Price:
         if self.long_tier and self.long_threshold and tokens > self.long_threshold:
             return self.long_tier
         return self
+
+    def times(self, k: float) -> "Price":
+        if k == 1:
+            return self
+        return Price(self.input * k, self.output * k, self.cache_read * k, self.write_5m * k, self.write_1h * k,
+                     self.long_threshold, self.long_tier.times(k) if self.long_tier else None)
 
 
 def _p(inp: float, out: float, read: float, **kw) -> Price:
@@ -47,15 +55,18 @@ PRICES: Dict[str, Price] = {
     "claude-opus-4-6": _p(5, 25, 0.50),
     "claude-opus-4-5": _p(5, 25, 0.50),
     "claude-opus-4-1": _p(15, 75, 1.50),
+    "claude-opus-4": _p(15, 75, 1.50),
     "claude-sonnet-5-6": _p(2, 10, 0.10),
     "claude-sonnet-5-5": _p(2, 10, 0.10),
     "claude-sonnet-5": _p(2, 10, 0.20),
     "claude-sonnet-4-6": _p(3, 15, 0.30),
     "claude-sonnet-4-5": _p(3, 15, 0.30),
+    "claude-sonnet-4": _p(3, 15, 0.30),
     "claude-haiku-5-5": _p(0.10, 0.50, 0.01, long_threshold=100_000, long_tier=_p(0.50, 2.50, 0.05)),
     "claude-haiku-4-5": _p(1, 5, 0.10),
 }
-ASSUMED_READ = {"claude-sonnet-5"}
+FAST_MODELS = {"claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5"}
+ONE_PRICE_EVERYWHERE = {"claude-opus-4-1", "claude-opus-4", "claude-sonnet-4"}
 
 FAMILY = [
     ("mythos", "claude-mythos-5-2"),
@@ -65,15 +76,20 @@ FAMILY = [
     ("haiku", "claude-haiku-5-5"),
 ]
 
-_DATE = re.compile(r"[-@]\d{8}$")
-_REGION = ("anthropic.", "us.", "eu.", "global.", "apac.")
+_ID = re.compile(r"claude-[a-z0-9.-]+")
+_SUFFIX = re.compile(r"(-v\d+|-latest|-0|-\d{8})$")
+_REGION = re.compile(r"(^|[/:])(?!(?:global|us-gov)\.)[a-z-]+\.anthropic\.claude")
 
 
 def normalize_model(model: str) -> str:
-    m = (model or "").strip().lower().split("[", 1)[0]
-    if m.startswith(_REGION):
-        m = m.rsplit(".", 1)[-1]
-    return _DATE.sub("", m)
+    m = (model or "").strip().lower()
+    found = _ID.search(m)
+    if not found:
+        return m
+    m, before = found.group().replace(".", "-"), None
+    while m != before:
+        m, before = _SUFFIX.sub("", m), m
+    return m
 
 
 def cost_parts(price: Price, u, tiered: bool = True) -> Dict[str, float]:
@@ -91,6 +107,8 @@ class PriceBook:
     def __init__(self, overrides: Optional[Dict[str, Price]] = None):
         self.prices = dict(PRICES)
         self.prices.update(overrides or {})
+        self.own = set(overrides or {})
+        self.no_fast: set = set()
         self.fallbacks: Dict[str, str] = {}
         self.unknown: Dict[str, int] = {}
         self._cache: Dict[str, Optional[Price]] = {}
@@ -119,7 +137,7 @@ class PriceBook:
         price = self.prices.get(m)
         if price is None:
             for key in sorted(self.prices, key=len, reverse=True):
-                if m.startswith(key):
+                if re.match(re.escape(key) + r"-(?!\d)", m):
                     price = self.prices[key]
                     self.fallbacks[model] = key
                     break
@@ -131,5 +149,19 @@ class PriceBook:
                     break
         if price is None:
             self.unknown[model] = self.unknown.get(model, 0) + 1
+        elif _REGION.search(model.lower()) and m not in self.own | ONE_PRICE_EVERYWHERE:
+            price = price.times(IN_REGION)
         self._cache[model] = price
         return price
+
+    def for_request(self, q, model: Optional[str] = None) -> Optional[Price]:
+        """The price of this request, or what it would have been on another model."""
+        price = self.lookup(model or q.model)
+        if price is None:
+            return None
+        if q.fast:
+            if normalize_model(model or q.model) in FAST_MODELS:
+                price = price.times(FAST)
+            elif model is None:
+                self.no_fast.add(q.model)
+        return price.times(IN_REGION) if q.us_only else price

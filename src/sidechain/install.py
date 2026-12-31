@@ -12,6 +12,9 @@ from .guard import BROWSER_TOOL, ROUTE_TYPES
 TIMEOUT = 10
 ENV_KEY = "CLAUDE_CODE_SUBAGENT_MODEL"
 COMPACT_KEY = "autoCompactWindow"
+OLD_START = ["-m", "sidechain", "hook"]
+ENTRY = "from sidechain.cli import main"
+START = f"import sys; sys.path.append(sys.argv.pop(1)); import site; site.main(); {ENTRY}; sys.exit(main())"
 
 
 def settings_path(scope: str, cwd: Optional[str] = None) -> Path:
@@ -32,13 +35,24 @@ def temporary_run() -> Optional[str]:
 
 
 def _handler(args: List[str]) -> dict:
-    return {"type": "command", "command": sys.executable, "args": ["-m", "sidechain", "hook", *args],
-            "timeout": TIMEOUT}
+    folder = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return {"type": "command", "command": sys.executable,
+            "args": ["-I", "-S", "-c", START, folder, "hook", *args], "timeout": TIMEOUT}
+
+
+def _hook_args(handler: dict) -> Optional[List[str]]:
+    args = handler.get("args") if isinstance(handler, dict) else None
+    if not isinstance(args, list):
+        return None
+    if args[:3] == OLD_START:
+        return args[3:]
+    if len(args) > 5 and args[2] == "-c" and ENTRY in str(args[3]) and args[5] == "hook":
+        return args[6:]
+    return None
 
 
 def is_ours(handler: dict) -> bool:
-    args = handler.get("args") or []
-    return list(args[:3]) == ["-m", "sidechain", "hook"]
+    return _hook_args(handler) is not None
 
 
 def _arg(args: List[str], flag: str) -> Optional[str]:
@@ -66,8 +80,16 @@ def hook_groups(route_to: Optional[str] = None, route_types=ROUTE_TYPES, via: st
 def _load(path: Path) -> dict:
     if not path.exists():
         return {}
-    text = path.read_text(encoding="utf-8").strip()
-    return json.loads(text) if text else {}
+    text = path.read_text(encoding="utf-8-sig").strip()
+    settings = json.loads(text) if text else {}
+    if not isinstance(settings, dict):
+        raise ValueError(f"{path} doesn't hold a JSON object")
+    return settings
+
+
+def _hooks(group) -> list:
+    hooks = group.get("hooks") if isinstance(group, dict) else None
+    return hooks if isinstance(hooks, list) else []
 
 
 def strip(settings: dict) -> dict:
@@ -75,24 +97,23 @@ def strip(settings: dict) -> dict:
     env_routes, compacts = set(), set()
     if isinstance(hooks, dict):
         for event in list(hooks):
+            before = hooks[event] if isinstance(hooks[event], list) else []
             groups = []
-            for group in hooks[event] or []:
-                kept = []
-                for h in group.get("hooks", []):
-                    if not is_ours(h):
-                        kept.append(h)
-                        continue
-                    compacts.add(_arg(list(h["args"]), "--compact"))
-                    if _arg(list(h["args"]), "--route-via") == "env":
-                        env_routes.add(_arg(list(h["args"]), "--route"))
-                if kept:
-                    groups.append({**group, "hooks": kept})
+            for group in before:
+                ours = [h for h in _hooks(group) if is_ours(h)]
+                for h in ours:
+                    compacts.add(_arg(h["args"], "--compact"))
+                    if _arg(h["args"], "--route-via") == "env":
+                        env_routes.add(_arg(h["args"], "--route"))
+                kept = [h for h in _hooks(group) if not is_ours(h)]
+                if kept or not ours:
+                    groups.append({**group, "hooks": kept} if ours else group)
             if groups:
                 hooks[event] = groups
-            else:
+            elif before:
                 del hooks[event]
-        if not hooks:
-            del settings["hooks"]
+                if not hooks:
+                    del settings["hooks"]
     env = settings.get("env")
     if isinstance(env, dict) and env.get(ENV_KEY) in env_routes:
         del env[ENV_KEY]
@@ -105,6 +126,14 @@ def strip(settings: dict) -> dict:
 
 def merged(settings: dict, groups: dict, env_route: Optional[str] = None, compact: Optional[int] = None) -> dict:
     settings = strip(settings)
+    for key in ("env", "hooks"):
+        if settings.get(key) is None:
+            settings.pop(key, None)
+        elif not isinstance(settings[key], dict):
+            raise ValueError(f'"{key}" in the settings file is not an object; fix that first')
+    for event in groups:
+        if not isinstance(settings.get("hooks", {}).get(event) or [], list):
+            raise ValueError(f'"{event}" in the settings file is not a list; fix that first')
     if compact:
         if settings.get(COMPACT_KEY) not in (None, compact):
             raise ValueError(f"{COMPACT_KEY} is already set to {settings[COMPACT_KEY]!r}; remove it first")
@@ -117,7 +146,7 @@ def merged(settings: dict, groups: dict, env_route: Optional[str] = None, compac
         env[ENV_KEY] = env_route
     hooks = settings.setdefault("hooks", {})
     for event, new in groups.items():
-        hooks.setdefault(event, []).extend(new)
+        hooks[event] = (hooks.get(event) or []) + new
     return settings
 
 
@@ -160,13 +189,16 @@ def installed(path: Path) -> List[str]:
     except (OSError, ValueError):
         return []
     found = []
-    for event, groups in (settings.get("hooks") or {}).items():
-        for group in groups or []:
-            for h in group.get("hooks", []):
-                if is_ours(h):
-                    found.append(f"{event}: {' '.join(h['args'][3:])}")
-    env = settings.get("env") or {}
-    if found and env.get(ENV_KEY):
+    hooks = settings.get("hooks")
+    for event, groups in hooks.items() if isinstance(hooks, dict) else ():
+        for group in groups if isinstance(groups, list) else []:
+            for h in _hooks(group):
+                args = _hook_args(h)
+                if args is not None:
+                    old = " (old command, run guard install again)" if h["args"][:3] == OLD_START else ""
+                    found.append(f"{event}: {' '.join(args)}{old}")
+    env = settings.get("env")
+    if found and isinstance(env, dict) and env.get(ENV_KEY):
         found.append(f"env: {ENV_KEY}={env[ENV_KEY]}")
     if found and settings.get(COMPACT_KEY):
         found.append(f"{COMPACT_KEY}: {settings[COMPACT_KEY]}")

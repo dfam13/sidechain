@@ -15,10 +15,17 @@ from . import __version__
 def parse_since(value: str) -> str:
     m = re.fullmatch(r"(\d+)\s*([hdw])", value.strip())
     if not m:
-        return value
+        try:
+            when = datetime.fromisoformat(value.strip())
+        except ValueError:
+            raise argparse.ArgumentTypeError("use 30d, 12h, 2w or a date like 2026-11-01")
+        return (when.astimezone(timezone.utc) if when.tzinfo else when).strftime("%Y-%m-%dT%H:%M:%S")
     n, unit = int(m.group(1)), m.group(2)
-    delta = {"h": timedelta(hours=n), "d": timedelta(days=n), "w": timedelta(weeks=n)}[unit]
-    return (datetime.now(timezone.utc) - delta).strftime("%Y-%m-%dT%H:%M:%S")
+    try:
+        when = datetime.now(timezone.utc) - timedelta(hours=n * {"h": 1, "d": 24, "w": 168}[unit])
+    except OverflowError:
+        raise argparse.ArgumentTypeError("that is too long ago")
+    return when.strftime("%Y-%m-%dT%H:%M:%S")
 
 
 def parse_window(value: str) -> int:
@@ -48,7 +55,7 @@ def _use_color(no_color: bool) -> bool:
 
 
 def _summary(args):
-    from .claude_code import default_root, find_logs, read_session_files
+    from .claude_code import default_root, find_logs, only_since, read_session_files
     from .compare import guard_comparison
     from .guard import read_events, read_markers
     from .ledger import price_sessions
@@ -63,6 +70,11 @@ def _summary(args):
     if not root.exists():
         print(f"no Claude Code logs at {root} (use --root)", file=sys.stderr)
         return None, 2
+    try:
+        book = PriceBook.from_file(args.pricing)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        print(f"can't use the prices in {args.pricing}: {exc!r}", file=sys.stderr)
+        return None, 2
     started = time.time()
     files = find_logs(root)
     print(f"reading {len(files)} log files from {root}", file=sys.stderr)
@@ -72,18 +84,16 @@ def _summary(args):
     if args.project:
         needle = args.project.lower()
         sessions = [s for s in sessions if needle in s.project.lower() or needle in s.title.lower()]
-    if args.since:
-        since = parse_since(args.since)
-        sessions = [s for s in sessions if s.last_ts >= since]
+    everything, sessions = sessions, only_since(sessions, args.since)
     if not sessions:
         print("no sessions match", file=sys.stderr)
         return None, 1
-    book = PriceBook.from_file(args.pricing)
     price_sessions(sessions, book)
     policies, combined = replay(sessions, book)
-    guard = guard_savings(sessions, read_events(), book)
+    events = [e for e in read_events() if not args.since or (e.get("ts") or "") >= args.since]
+    guard = guard_savings(sessions, events, book)
     total = sum(s.total_cost for s in sessions)
-    limits = plan_limits(sessions, combined.saved / total if total else 0.0)
+    limits = plan_limits(everything, combined.saved / total if total else 0.0)
     compare = guard_comparison(sessions, read_markers())
     summary = summarize(sessions, book, policies, combined, top=getattr(args, "top", 8),
                         redact=getattr(args, "redact", False), guard=guard, limits=limits, compare=compare,
@@ -120,10 +130,13 @@ def audit(args) -> int:
 
 def card_cmd(args) -> int:
     from .card import render_card, write_card
+    from .report import price_notes
 
     summary, code = _summary(args)
     if summary is None:
         return code
+    for note in price_notes(summary):
+        print("note: " + note, file=sys.stderr)
     try:
         path = write_card(render_card(summary, amounts=not args.no_amounts), Path(args.out))
     except (OSError, RuntimeError) as exc:
@@ -204,7 +217,11 @@ def guard_cmd(args) -> int:
         else:
             print(f"restart Claude Code sessions to pick it up; `{undo}` removes it")
         return 0
-    changed = uninstall(path, dry_run=args.dry_run)
+    try:
+        changed = uninstall(path, dry_run=args.dry_run)
+    except ValueError as exc:
+        print(f"not removed: {exc}", file=sys.stderr)
+        return 1
     print(("removed from " if changed else "nothing to remove in ") + str(path))
     return 0
 
@@ -219,11 +236,11 @@ def hook_cmd(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sidechain", description="See what a token saver would really take off your Claude Code bill.")
     parser.add_argument("--version", action="version", version=f"sidechain {__version__}")
-    sub = parser.add_subparsers(dest="command")
+    sub = parser.add_subparsers(dest="command", metavar="{check,audit,card,guard}")
 
     logs = argparse.ArgumentParser(add_help=False)
     logs.add_argument("--root", help="Claude Code projects folder (default: ~/.claude/projects)")
-    logs.add_argument("--since", help="only sessions active since 30d, 12h, 2w or a date like 2026-11-01")
+    logs.add_argument("--since", type=parse_since, help="only what you spent since 30d, 12h, 2w or a date like 2026-11-01")
     logs.add_argument("--project", help="only sessions whose folder or title contains this text")
     logs.add_argument("--session", help="only the session whose id starts with this")
     logs.add_argument("--pricing", help="JSON file with model prices in USD per million tokens")
@@ -268,7 +285,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--dry-run", action="store_true", help="print the result without writing")
     g.set_defaults(func=guard_cmd)
 
-    h = sub.add_parser("hook", help=argparse.SUPPRESS)
+    h = sub.add_parser("hook")
     h.add_argument("event", choices=["pre-tool-use", "post-tool-use", "session-start", "user-prompt-submit"])
     h.add_argument("--route")
     h.add_argument("--route-types")
@@ -280,6 +297,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0].startswith("-") and argv[0] not in ("-h", "--help", "--version"):
         argv = ["check"] + argv

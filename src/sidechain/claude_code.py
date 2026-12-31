@@ -4,12 +4,14 @@ import hashlib
 import json
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 from .model import Item, Request, Session, Thread, ToolCall, Usage
 
 WANTED = {"user", "assistant", "system", "attachment", "custom-title", "cost-state"}
+TEXT_FIELDS = {"sessionId", "agentId", "timestamp", "cwd", "customTitle", "requestId", "uuid"}
 IMAGE_CHARS = 6000
 KEEP_TEXT_TOOLS = {"Bash", "PowerShell"}
 KEEP_TEXT_MIN = 1500
@@ -31,7 +33,12 @@ def find_logs(root: Path) -> List[Path]:
 
 
 def iter_records(path: Path) -> Iterator[dict]:
-    with open(path, encoding="utf-8", errors="replace") as fh:
+    try:
+        fh = open(path, encoding="utf-8", errors="replace")
+    except OSError as exc:
+        print(f"skipped {path}: {exc.strerror}", file=sys.stderr)
+        return
+    with fh:
         for line in fh:
             if line.startswith('{"type":"'):
                 end = line.find('"', 9)
@@ -41,12 +48,13 @@ def iter_records(path: Path) -> Iterator[dict]:
                 rec = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(rec, dict) and rec.get("type") in WANTED:
-                yield rec
+            if isinstance(rec, dict) and isinstance(rec.get("type"), str) and rec["type"] in WANTED:
+                yield {k: v for k, v in rec.items() if k not in TEXT_FIELDS or isinstance(v, str)}
 
 
 def _int(d, key) -> int:
-    return int(d.get(key) or 0) if isinstance(d, dict) else 0
+    n = d.get(key) if isinstance(d, dict) else 0
+    return int(n) if isinstance(n, (int, float)) and 0 < n < float("inf") else 0
 
 
 def parse_usage(u: dict) -> Usage:
@@ -137,7 +145,7 @@ class _Builder:
 
     def assistant(self, rec: dict) -> None:
         msg = rec.get("message") or {}
-        usage, model = msg.get("usage"), msg.get("model") or ""
+        usage, model = msg.get("usage"), str(msg.get("model") or "")
         if not usage or model == "<synthetic>":
             return
         mid = msg.get("id") or rec.get("requestId") or rec.get("uuid") or ""
@@ -145,7 +153,8 @@ class _Builder:
         if req is None:
             idx = len(t.requests)
             req = Request(index=idx, msg_id=mid, model=model, timestamp=rec.get("timestamp") or "",
-                          usage=parse_usage(usage))
+                          usage=parse_usage(usage), fast=usage.get("speed") == "fast",
+                          us_only=usage.get("inference_geo") == "us", forked=bool(rec.get("forkedFrom")))
             if idx == 0 or self.compact_next:
                 t.segment_starts.append(idx)
                 self.compact_next = False
@@ -173,7 +182,7 @@ class _Builder:
                 if cid in self.calls:
                     continue
                 inp = b.get("input") if isinstance(b.get("input"), dict) else {}
-                call = ToolCall(id=cid, name=b.get("name") or "?", input=inp, req=req.index,
+                call = ToolCall(id=cid, name=str(b.get("name") or "?"), input=inp, req=req.index,
                                 payload_chars=len(json.dumps(inp, ensure_ascii=False)))
                 self.calls[cid] = call
                 req.tool_calls.append(call)
@@ -255,6 +264,28 @@ class _Builder:
             self.pending = []
 
 
+def count_copies_once(sessions: Iterable[Session]) -> None:
+    """A forked session repeats the requests of the original in its own log, but they were billed once."""
+    found = [(q.forked, t.is_subagent, q) for s in sessions for t in s.threads for q in t.requests if q.msg_id]
+    seen = set()
+    for _, _, q in sorted(found, key=lambda x: x[:2]):
+        q.copy = q.msg_id in seen
+        q.counted = not q.copy
+        seen.add(q.msg_id)
+
+
+def only_since(sessions: Iterable[Session], since: Optional[str] = None) -> List[Session]:
+    """Count only requests made since then. Sessions left with none are dropped."""
+    kept = []
+    for s in sessions:
+        requests = [q for t in s.threads for q in t.requests]
+        for q in requests:
+            q.counted = not q.copy and (not since or q.timestamp >= since)
+        if any(q.counted for q in requests):
+            kept.append(s)
+    return kept
+
+
 def read_session_files(paths: Iterable[Path]) -> Dict[str, Session]:
     sessions: Dict[str, Session] = {}
     for path in paths:
@@ -268,7 +299,7 @@ def read_session_files(paths: Iterable[Path]) -> Dict[str, Session]:
                 title = rec.get("customTitle") or title
                 continue
             if rtype == "cost-state":
-                if (rec.get("totalCostUSD") or 0) > 0:
+                if isinstance(rec.get("totalCostUSD"), (int, float)) and rec["totalCostUSD"] > 0:
                     cost_state = rec
                 continue
             sid = rec.get("sessionId") or path.stem
@@ -283,7 +314,10 @@ def read_session_files(paths: Iterable[Path]) -> Dict[str, Session]:
                 last_ts = ts
             handler = getattr(b, rtype, None)
             if handler:
-                handler(rec)
+                try:
+                    handler(rec)
+                except (AttributeError, TypeError, ValueError):
+                    continue  # An entry in an unknown shape. The rest of the log still counts.
         for (sid, agent), b in builders.items():
             if not b.t.requests:
                 continue
@@ -295,9 +329,11 @@ def read_session_files(paths: Iterable[Path]) -> Dict[str, Session]:
                 s.title = title or s.title
                 if cost_state:
                     s.reported_cost = float(cost_state["totalCostUSD"])
-                    mu = cost_state.get("modelUsage") or {}
-                    s.reported_usage = {m: parse_model_usage(v) for m, v in mu.items() if isinstance(v, dict)}
+                    mu = cost_state.get("modelUsage")
+                    s.reported_usage = {m: parse_model_usage(v) for m, v in mu.items()
+                                        if isinstance(v, dict)} if isinstance(mu, dict) else {}
             if first_ts and (not s.first_ts or first_ts < s.first_ts):
                 s.first_ts = first_ts
             s.last_ts = max(s.last_ts, last_ts)
+    count_copies_once(sessions.values())
     return sessions

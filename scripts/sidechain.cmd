@@ -1,5 +1,5 @@
 @echo off
 setlocal
-set "PYTHONPATH=%~dp0..\src"
+set NoDefaultCurrentDirectoryInExePath=1
 set SIDECHAIN_PLUGIN=1
-python -m sidechain %*
+python -I -S -c "import sys; sys.path.append(sys.argv.pop(1)); from sidechain.cli import main; sys.exit(main())" "%~dp0..\src" %*

@@ -30,6 +30,20 @@ class PluginTest(unittest.TestCase):
             done = subprocess.run([*script, "--version"], capture_output=True, text=True, env=env, cwd=tmp)
         self.assertEqual(done.stdout.strip(), f"sidechain {__version__}", done.stderr)
 
+    def test_launchers_run_nothing_from_the_open_folder(self):
+        scripts = [["sh", (ROOT / "scripts" / "sidechain").as_posix()]] if shutil.which("sh") else []
+        if os.name == "nt":
+            scripts.append(["cmd", "/c", str(ROOT / "scripts" / "sidechain.cmd")])
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "NoDefaultCurrentDirectoryInExePath")}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "sidechain").mkdir()
+            for name in ("sidechain/__init__.py", "sidechain/__main__.py", "json.py", "argparse.py", "linecache.py"):
+                (Path(tmp) / name).write_text("print('HOSTILE')\n", encoding="utf-8")
+            (Path(tmp) / "python.bat").write_text("@echo HOSTILE\n", encoding="utf-8")
+            for script in scripts:
+                done = subprocess.run([*script, "--version"], capture_output=True, text=True, env=env, cwd=tmp)
+                self.assertEqual(done.stdout.strip(), f"sidechain {__version__}", done.stderr)
+
     @unittest.skipUnless(shutil.which("sh"), "no sh")
     def test_shell_launcher_passes_arguments(self):
         done = subprocess.run(["sh", (ROOT / "scripts" / "sidechain").as_posix(), "check", "--root", "no such folder"],

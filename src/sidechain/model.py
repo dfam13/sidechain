@@ -49,6 +49,11 @@ class Request:
     usage: Usage
     text_chars: int = 0
     tool_calls: List[ToolCall] = field(default_factory=list)
+    fast: bool = False
+    us_only: bool = False
+    forked: bool = False
+    copy: bool = False
+    counted: bool = True
     parts: Dict[str, float] = field(default_factory=dict)
     cold: bool = False
     out_rate: float = 0.0
@@ -80,6 +85,7 @@ class Item:
     text: Optional[str] = None
     src_req: Optional[int] = None
     servers: Optional[Dict[str, int]] = None
+    chars_per_token: float = 0.0
     tokens: float = 0.0
     died: int = -1
     segment: int = 0
@@ -100,6 +106,7 @@ class Thread:
     limit_hits: List[str] = field(default_factory=list)
     limit_resets: List[str] = field(default_factory=list)
     mcp_names: Dict[str, str] = field(default_factory=dict)
+    full_cost: float = 0.0
     base_cost: float = 0.0
     residual_cost: float = 0.0
 
@@ -162,6 +169,10 @@ class Session:
     @property
     def total_cost(self) -> float:
         return self.cost + self.background_cost
+
+    @property
+    def complete(self) -> bool:
+        return all(q.counted or q.copy and not q.forked for t in self.threads for q in t.requests)
 
     @property
     def main(self) -> Optional[Thread]:

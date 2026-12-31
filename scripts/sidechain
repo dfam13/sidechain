@@ -1,8 +1,9 @@
 #!/bin/sh
 root=$(cd "$(dirname "$0")/.." && pwd)
+start='import sys; sys.path.append(sys.argv.pop(1)); from sidechain.cli import main; sys.exit(main())'
 for py in python3 python py; do
-  if "$py" -c 'import sys; sys.exit(sys.version_info < (3, 10))' >/dev/null 2>&1; then
-    PYTHONPATH="$root/src" SIDECHAIN_PLUGIN=1 exec "$py" -m sidechain "$@"
+  if "$py" -I -c 'import sys; sys.exit(sys.version_info < (3, 10))' >/dev/null 2>&1; then
+    SIDECHAIN_PLUGIN=1 exec "$py" -I -S -c "$start" "$root/src" "$@"
   fi
 done
 echo "sidechain needs Python 3.10 or newer" >&2

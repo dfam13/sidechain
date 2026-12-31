@@ -60,16 +60,33 @@ class ReplayTest(unittest.TestCase):
         self.assertGreater(results["repeat"].saved, 0)
 
     def test_noisy_output(self):
-        lines = [f"collecting module {i}" for i in range(400)] + ["FAILED tests/test_x.py::test_y"]
-        log = Log().prompt("run tests")
-        log.reply("m1", tools=[("t1", "Bash", {"command": "pytest"})], w5=1000, out=10)
-        log.result("t1", "\n".join(lines), is_error=True)
-        log.reply("m2", read=1000, w5=2800, out=10)
-        log.reply("m3", read=3800, w5=10, out=10)
-        results, combined = self.run_replay(log)
-        self.assertEqual(results["noisy"].count, 1)
-        self.assertGreater(results["noisy"].saved, 0)
-        self.assertGreaterEqual(combined.saved, results["noisy"].saved)
+        for failed in (False, True):
+            log = Log().prompt("run tests")
+            log.reply("m1", tools=[("t1", "Bash", {"command": "pytest"})], w5=1000, out=10)
+            log.result("t1", "\n".join(f"collecting module {i}" for i in range(400)), is_error=failed)
+            log.reply("m2", read=1000, w5=2800, out=10)
+            log.reply("m3", read=3800, w5=10, out=10)
+            results, combined = self.run_replay(log)
+            self.assertEqual(results["noisy"].count, 0 if failed else 1)
+            self.assertEqual(results["noisy"].saved > 0, not failed)
+            self.assertGreaterEqual(combined.saved, results["noisy"].saved)
+
+    def test_overlapping_savings_count_once(self):
+        noise = "\n".join(f"collecting module {i}" for i in range(20_000))
+        log = Log().at("2026-12-01T10:00:00").prompt("run tests")
+        log.reply("m1", tools=[("t1", "Bash", {"command": "pytest"})], w5=1000, out=10).result("t1", noise)
+        log.reply("m2", read=1000, w5=200_000, out=10)
+        log.at("2026-12-01T15:00:00").prompt("something else").reply("m3", w5=201_100, out=10)
+        log.reply("m4", read=201_100, w5=50, out=10)
+        log.write(self.root / "proj" / "s1.jsonl")
+        sessions, book = load(self.root)
+        results, combined = replay(sessions.values(), book)
+        parts = {r.key: r.saved for r in results}
+        bill = sessions["s1"].total_cost
+        self.assertGreater(parts["noisy"] + parts["fresh"], bill)
+        self.assertLess(combined.saved, bill)
+        self.assertGreaterEqual(combined.saved, max(parts["noisy"], parts["fresh"]))
+        self.assertGreaterEqual(combined.with_trades, combined.saved)
 
     def test_route_subagents(self):
         log = Log().prompt("look")

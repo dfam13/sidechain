@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from fixtures import Log, load
+from sidechain.ledger import chars_per_token
 
 
 class LedgerTest(unittest.TestCase):
@@ -35,9 +36,9 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(len(s.main.requests[0].tool_calls), 1)
 
     def test_lifetime_costs_add_up(self):
-        log = Log().prompt("x" * 360)
+        log = Log().prompt("x" * 230)
         log.reply("m1", tools=[("t1", "Bash", {"command": "make"})], w5=2000, out=100)
-        log.result("t1", "y" * 360)
+        log.result("t1", "y" * 230)
         log.reply("m2", read=2000, w5=200, out=50)
         log.prompt("z" * 72).reply("m3", read=2200, w5=70, out=20)
         main = self.session(log).main
@@ -111,6 +112,84 @@ class LedgerTest(unittest.TestCase):
         s = self.session(log)
         self.assertAlmostEqual(s.background_cost, 500 * 20 / 1e6 + 3 * 0.01)
         self.assertAlmostEqual(s.tasks[0].cost, s.total_cost)
+
+    def long_session(self):
+        log = Log().at("2026-12-01T10:00:00").prompt("read it")
+        log.reply("m1", tools=[("t1", "Bash", {"command": "cat big"})], w5=10_000, out=100)
+        log.result("t1", "y" * 2300)
+        log.reply("m2", text="done", read=10_000, w5=1100, out=50)
+        log.at("2026-12-20T10:00:00").prompt("go on").reply("m3", text="ok", read=11_100, w5=60, out=10)
+        return log
+
+    def test_since_counts_only_later_requests(self):
+        log = self.long_session()
+        log.cost_state(1, {"claude-opus-5-5": {"outputTokens": 10_160, "cacheReadInputTokens": 21_100,
+                                               "cacheCreationInputTokens": 11_160,
+                                               "cacheCreationEphemeral5mInputTokens": 11_160}})
+        log.write(self.root / "proj" / "s1.jsonl")
+        everything = load(self.root)[0]["s1"]
+        recent = load(self.root, "2026-12-15")[0]["s1"]
+        before = load(self.root, "2026-11-01")[0]["s1"]
+        self.assertAlmostEqual(before.total_cost, everything.total_cost)
+        self.assertAlmostEqual(recent.cost, (11_100 * 0.2 + 60 * 5 + 10 * 20) / 1e6)
+        self.assertAlmostEqual(recent.background_cost / everything.background_cost, recent.cost / everything.cost)
+        self.assertEqual(len(recent.tasks), 1)
+        self.assertAlmostEqual(recent.tasks[0].cost, recent.total_cost)
+        self.assertFalse(recent.complete)
+        tool = next(i for i in recent.main.items if i.kind == "tool_result")
+        self.assertAlmostEqual(tool.lifetime_cost, tool.tokens * 0.2 / 1e6)
+        self.assertAlmostEqual(sum(i.lifetime_cost for i in recent.main.items) + recent.main.base_cost
+                               + recent.main.residual_cost, recent.main.cost_input)
+        self.assertEqual(load(self.root, "2026-12-25")[0], {})
+
+    def test_forked_session_counts_shared_requests_once(self):
+        log = self.long_session()
+        original = self.session(log).cost
+        fork = log.fork("a-fork").prompt("another way").reply("m4", text="sure", read=11_160, w5=40, out=20)
+        fork.write(self.root / "proj" / "a-fork.jsonl")
+        sessions, _ = load(self.root)
+        own = (11_160 * 0.2 + 40 * 5 + 20 * 20) / 1e6
+        self.assertAlmostEqual(sessions["s1"].cost, original)
+        self.assertAlmostEqual(sessions["a-fork"].cost, own)
+        self.assertEqual(len(sessions["a-fork"].tasks), 1)
+        (self.root / "proj" / "s1.jsonl").unlink()
+        self.assertAlmostEqual(load(self.root)[0]["a-fork"].cost, original + own)
+
+    def test_work_before_the_cutoff_verifies_nothing(self):
+        log = Log().at("2026-12-01T10:00:00").prompt("fix it")
+        log.reply("m1", tools=[("t1", "Edit", {"file_path": "p.py"})], w5=1000, out=50).result("t1", "ok")
+        log.reply("m2", tools=[("t2", "Bash", {"command": "pytest"})], read=1000, w5=50, out=20).result("t2", "1 passed")
+        log.at("2026-12-20T10:00:00").reply("m3", text="done", read=1050, w5=30, out=10)
+        self.assertTrue(self.session(log).tasks[0].verified)
+        self.assertFalse(load(self.root, "2026-12-15")[0]["s1"].tasks[0].is_code)
+
+    def test_message_repeated_in_a_subagent_log_keeps_background(self):
+        log = Log().prompt("hi").reply("m1", w5=1000, out=100)
+        log.cost_state(0.1, {"claude-opus-5-5": {"outputTokens": 1100, "cacheCreationInputTokens": 1000}})
+        alone = self.session(log).background_cost
+        Log(agent="a1").reply("m1", w5=1000, out=100).reply("x1", w5=10).write(
+            self.root / "proj" / "s1" / "subagents" / "agent-a1.jsonl")
+        self.assertGreater(alone, 0)
+        self.assertAlmostEqual(load(self.root)[0]["s1"].background_cost, alone)
+
+    def test_fork_without_new_requests_is_left_out(self):
+        log = self.long_session()
+        log.fork("a-fork").write(self.root / "proj" / "a-fork.jsonl")
+        self.session(log)
+        self.assertEqual(set(load(self.root)[0]), {"s1"})
+
+    def test_fast_and_us_only_requests(self):
+        log = Log().prompt("hi").reply("m1", w5=1000, out=100).reply("m2", read=1000, out=100)
+        log.records[-2]["message"]["usage"]["speed"] = "fast"
+        log.records[-1]["message"]["usage"]["inference_geo"] = "us"
+        a, b = self.session(log).main.requests
+        self.assertAlmostEqual(a.cost, 2 * (1000 * 5 + 100 * 20) / 1e6)
+        self.assertAlmostEqual(b.cost, 1.1 * (1000 * 0.2 + 100 * 20) / 1e6)
+
+    def test_tokens_follow_the_model(self):
+        for model, tokens in (("claude-opus-5-6", 100), ("claude-opus-4-7", 100), ("claude-opus-4-6", 100 / 1.3),
+                              ("claude-haiku-4-5-20251001", 100 / 1.3), ("claude-sonnet-4-20250514", 100 / 1.3)):
+            self.assertAlmostEqual(270 / chars_per_token(model, prose=True), tokens, msg=model)
 
 
 if __name__ == "__main__":

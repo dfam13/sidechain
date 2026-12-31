@@ -86,18 +86,24 @@ class Log:
                              "modelUsage": model_usage})
         return self
 
+    def fork(self, session):
+        copy = Log(session, self.agent, self.cwd)
+        copy.records = [{**r, "sessionId": session, "forkedFrom": {"sessionId": self.session}} for r in self.records]
+        copy._tick, copy._now = self._tick, self._now
+        return copy
+
     def write(self, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join(json.dumps(r) for r in self.records) + "\n", encoding="utf-8")
         return path
 
 
-def load(root: Path):
-    from sidechain.claude_code import find_logs, read_session_files
+def load(root: Path, since=None):
+    from sidechain.claude_code import find_logs, only_since, read_session_files
     from sidechain.ledger import price_sessions
     from sidechain.pricing import PriceBook
 
-    sessions = read_session_files(find_logs(root))
+    sessions = {s.session_id: s for s in only_since(read_session_files(find_logs(root)).values(), since)}
     book = PriceBook()
     price_sessions(sessions.values(), book)
     return sessions, book

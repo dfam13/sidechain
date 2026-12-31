@@ -8,7 +8,10 @@ from .filters import TEST_CMD
 from .model import Item, Session, Task, Thread, Usage
 from .pricing import PriceBook, cost_parts, normalize_model
 
-CHARS_PER_TOKEN = 3.6
+PROSE_CHARS = 2.7
+OTHER_CHARS = 2.3
+OLD_TOKENIZER = re.compile(r"claude-(3|[a-z]+-4(-[0-6])?$)")
+OLD_TOKENIZER_CHARS = 1.3
 COLD_READ = 0.5
 CONTEXT_DROP = 0.5
 SCALE_CLAMP = (0.25, 4.0)
@@ -20,6 +23,15 @@ NEGATIVE = re.compile(
     r"(?i)^\s*(no\b|nope\b|wrong\b|that'?s (wrong|not)|this is (wrong|broken)|revert|undo|roll ?back|"
     r"(it )?(didn'?t|doesn'?t|does not|did not) work|not working|still (broken|failing|wrong|not)|"
     r"(it'?s|is) broken|you broke|stop\b)")
+
+
+def chars_per_token(model: str, prose: bool = False) -> float:
+    chars = PROSE_CHARS if prose else OTHER_CHARS
+    return chars * OLD_TOKENIZER_CHARS if OLD_TOKENIZER.match(normalize_model(model)) else chars
+
+
+def prose_tokens(q) -> float:
+    return min(max(0, q.usage.output - q.usage.thinking), q.text_chars / chars_per_token(q.model, prose=True))
 
 
 def _write_rate(price, u: Usage) -> float:
@@ -52,23 +64,31 @@ def price_thread(thread: Thread, book: PriceBook) -> None:
         for r in range(bounds[k], bounds[k + 1]):
             seg_of[r] = k
 
+    thread.full_cost = 0.0
     for r, q in enumerate(reqs):
-        price = book.lookup(q.model)
-        if price is None:
-            q.parts = {}
-            continue
-        q.parts = cost_parts(price, q.usage)
-        p = price.for_prompt(q.usage.prompt)
         prev = reqs[r - 1].usage.prompt if r else 0
         q.cold = r in starts or (prev > 0 and q.usage.read < COLD_READ * prev)
+        q.parts, q.out_rate, q.birth_rate, q.old_rate = {}, 0.0, 0.0, 0.0
+        price = book.for_request(q)
+        if price is None:
+            continue
+        parts = cost_parts(price, q.usage)
+        if q.forked or not q.copy:
+            thread.full_cost += sum(parts.values())
+        if not q.counted:
+            continue
+        q.parts = parts
+        p = price.for_prompt(q.usage.prompt)
         q.out_rate = p.output / 1e6
         q.birth_rate = _write_rate(p, q.usage)
         q.old_rate = q.birth_rate if q.cold else p.cache_read / 1e6
 
     by_born: Dict[int, List[Item]] = defaultdict(list)
     for it in thread.items:
-        if it.est_tokens <= 0:
-            it.est_tokens = it.chars / CHARS_PER_TOKEN
+        if 0 <= it.born < n:
+            it.chars_per_token = chars_per_token(reqs[it.born].model)
+            if it.est_tokens <= 0:
+                it.est_tokens = it.chars / it.chars_per_token
         by_born[it.born].append(it)
     for r, items in by_born.items():
         if not 0 <= r < n:
@@ -110,8 +130,9 @@ def price_background(session: Session, book: PriceBook) -> None:
     seen: Dict[str, Usage] = defaultdict(Usage)
     for t in session.threads:
         for q in t.requests:
-            key = normalize_model(q.model)
-            seen[key] = seen[key] + q.usage
+            if q.forked or not q.copy:
+                key = normalize_model(q.model)
+                seen[key] = seen[key] + q.usage
     totals: Dict[str, float] = defaultdict(float)
     for model, reported in session.reported_usage.items():
         price = book.lookup(model)
@@ -120,7 +141,9 @@ def price_background(session: Session, book: PriceBook) -> None:
         extra = reported.minus(seen.get(normalize_model(model), Usage()))
         for k, v in cost_parts(price, extra, tiered=False).items():
             totals[k] += v
-    session.background = dict(totals)
+    full = sum(t.full_cost for t in session.threads)
+    share = session.cost / full if full else 1.0
+    session.background = {k: v * share for k, v in totals.items()}
 
 
 def build_tasks(session: Session) -> None:
@@ -134,12 +157,16 @@ def build_tasks(session: Session) -> None:
     sub_cost = session.subagent_costs()
     for k, s in enumerate(starts):
         e = starts[k + 1] if k + 1 < len(starts) else n
+        if not any(q.counted for q in main.requests[s:e]):
+            continue
         task = Task(session_id=session.session_id, start=s, end=e)
         for q in main.requests[s:e]:
             task.cost += q.cost
             for c in q.tool_calls:
                 if c.agent_id in sub_cost:
                     task.cost += sub_cost.pop(c.agent_id)
+                if not q.counted:
+                    continue
                 if c.name in EDIT_TOOLS and c.is_error is not None:
                     if c.is_error:
                         task.edits_failed += 1
@@ -155,7 +182,7 @@ def build_tasks(session: Session) -> None:
         nxt = texts.get(e)
         task.rejected = bool(nxt and NEGATIVE.search(nxt))
         session.tasks.append(task)
-    if sub_cost:
+    if sub_cost and session.tasks:
         session.tasks[-1].cost += sum(sub_cost.values())
     if session.background_cost and session.cost:
         overhead = 1 + session.background_cost / session.cost
