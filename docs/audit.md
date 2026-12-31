@@ -12,70 +12,71 @@ It reads the session logs Claude Code keeps in `~/.claude/projects` and prints:
 - **Unused MCP servers.** Connectors and servers you never call still put their tool names and instructions into every conversation. The audit lists them with what they cost, so you can turn them off.
 - **Plan limits.** On a Pro or Max plan, how much work fits in a 5-hour window before you hit the limit, and how much more the savers would fit. Shown when your logs record a limit hit.
 
-When the logs carry Claude Code's own cost record, the totals reconcile with it.
+When the logs carry Claude Code's own cost record, a note at the end compares it with the requests in the logs. The gap is mostly background calls, which Claude Code counts but doesn't log. Sidechain takes those from that same record and includes them in the total.
 
 ## Example
 
-Six weeks of real use by one developer, redacted:
+Real use by one developer from 9 November to 31 December 2026, redacted and shortened:
 
 ```
-SIDECHAIN AUDIT  16 sessions · 8,830 model requests · 2026-11-09 → 2026-12-18
+SIDECHAIN AUDIT  22 sessions · 9,609 model requests · 2026-11-09 → 2026-12-31
 
-WHERE THE MONEY WENT                                                   $869.35
-  re-reading context (cache reads)      51.5%  ██████████··········     $447.50
-  new context (cache writes)            26.2%  █████···············     $227.47
-  model output                          16.0%  ███·················     $138.76
-    of which reasoning: $56.79
-  uncached input                         0.0%  ····················       $0.07
-  background calls (not in logs)         6.4%  █···················      $55.54
-  subagents account for $136.36
+WHERE THE MONEY WENT                                                   $982.43
+  re-reading context (cache reads)      49.2%  ██████████··········     $482.88
+  new context (cache writes)            27.8%  ██████··············     $272.94
+  model output                          16.6%  ███·················     $162.83
+    of which reasoning: $66.27
+  uncached input                         0.0%  ····················       $0.08
+  background calls (not in logs)         6.5%  █···················      $63.71
+  subagents account for $162.28
 
 PER TASK  a task is everything the agent did after one of your prompts
-  1056 tasks · 188 changed code · 112 verified · 2 rejected
-  per task $0.82  ·  per code task $2.42  ·  per verified task $4.06
+  1148 tasks · 193 changed code · 115 verified · 2 rejected
+  per task $0.86  ·  per code task $2.43  ·  per verified task $4.08
 
 WHAT YOUR CONTEXT COST  written once, then re-read on every later turn
-  assistant replies                     25.8%  8.0M tokens              $224.67
-  fixed overhead (system, tools)        24.0%                           $208.25
-  Bash                                   9.6%  3.2M tokens               $83.04
-  mcp:claude-in-chrome                   9.1%  2.0M tokens               $78.82
-  Read                                   4.8%  2.0M tokens               $41.78
-  injected context                       3.7%  1.1M tokens               $32.41
+  fixed overhead (system, tools)        22.7%                           $223.02
+  assistant replies                     21.8%  8.2M tokens              $214.55
+  Bash                                  11.3%  5.1M tokens              $110.82
+  mcp:claude-in-chrome                   9.0%  2.2M tokens               $88.56
+  injected context                       5.4%  1.9M tokens               $52.84
+  Read                                   4.8%  2.3M tokens               $47.11
+  unattributed (token estimates): $-31.64
 
 REPLAY  what each saver would have saved on this history
-  Stub re-reads of unchanged files                              none found
-  Stub repeated identical tool calls                   0.0%         $0.10
+  Stub re-reads of unchanged files                     0.0%         $0.18
+  Stub repeated identical tool calls                   0.0%         $0.12
   Filter test, build and install output                         none found
-  Auto-repair failed edits (upper bound)               0.0%         $0.27
-  Terse prose, 50% shorter (estimate)                  1.4%        $12.13
-  Subagents on Sonnet (quality trade)                  7.0%        $61.42
-  Start fresh after breaks (upper bound)               7.8%        $68.63
-  Skip model switches too short to pay off             1.9%        $16.59
-  Combined, same quality                              11.1%        $97.73
-  With quality trades                                 18.1%       $159.15
+  Auto-repair failed edits (upper bound)               0.0%         $0.41
+  Terse prose, 50% shorter (estimate)                  1.7%        $16.77
+  Subagents on Sonnet (quality trade)                  7.4%        $72.44
+  Start fresh after breaks (upper bound)               8.5%        $83.16
+  Skip model switches too short to pay off             2.7%        $26.36
+  Combined, same quality                              12.3%       $120.62
+  With quality trades                                 19.6%       $193.04
 
 MODEL SWITCHES  switching models mid-conversation rewrites the whole context
-  18 switches in main conversations, net $62.94 saved
-  9 were too short to pay off and lost $16.30
+  18 switches in main conversations, net $52.87 saved
+  9 were too short to pay off and lost $26.36
   a switch pays off after about 50 requests on the new model (median)
 
 PLAN LIMITS  Pro and Max plans reset usage in 5-hour windows
-  limit reached in 5 of 57 windows, last on 2026-11-23
-  a window that hit the limit held $38.98 of API-equivalent usage (4 of 5 between $38.08 and $42.61)
+  limit reached in 5 of 68 windows, last on 2026-11-23
+  a window that hit the limit held $38.91 of API-equivalent usage (4 of 5 between $38.01 and $42.53)
   1 hit came much sooner, likely the weekly limit or usage outside Claude Code
   reached 3.2 hours into the window (median)
-  other windows used $4.97 (median)
-  the replay's savers would fit 12% more work in each window
+  other windows used $5.27 (median)
+  the replay's savers would fit 14% more work in each window
   Claude Code usage on this machine only; chat on claude.ai and other devices share the limit.
 
-note: Claude Code's own cost record for 14 sessions: $838.84, Sidechain: $842.80 (+0.5%)
+note: Claude Code recorded $932.06 for 19 sessions. The requests in their logs come to $872.21 (93.6%)
 ```
 
 ## Options
 
 | Flag | |
 |---|---|
-| `--since` | only sessions active since `12h`, `30d`, `2w` or a date like `2026-11-01`; a session counts in full |
+| `--since` | only what was spent in the last `12h`, `30d` or `2w`, or since a date like `2026-11-01` |
 | `--project` | only sessions whose folder or title contains this text |
 | `--session` | only the session whose id starts with this |
 | `--top` | how many expensive context items to list (default 8) |
@@ -91,6 +92,8 @@ Prices are USD per million tokens. Write prices default to 1.25x and 2x input, c
   "claude-opus-5-5": {"input": 4, "output": 20, "cache_read": 0.2}
 }
 ```
+
+Fast mode and US-only inference are still added on top of your prices. The 10% for regional Bedrock ids is not.
 
 ## Bedrock and Vertex prices
 

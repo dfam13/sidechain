@@ -19,7 +19,7 @@ uvx sidechain
 ```
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/dfam13/sidechain/main/assets/terminal.png" alt="sidechain output for $891 of Claude Code. Cutting replies by 50% takes 1.4% off the bill, cutting command output by 90% takes 9.0%, cutting all tool output by 85% takes 21.6%. 51% of the bill was re-reading old context." width="820">
+  <img src="https://raw.githubusercontent.com/dfam13/sidechain/main/assets/terminal.png" alt="sidechain output for $982 of Claude Code. Cutting replies by 50% takes at most 1.7% off the bill, cutting command output by 90% at most 10.7%, cutting all tool output by 85% at most 24.0%. 49% of the bill was re-reading old context." width="820">
 </p>
 
 Sidechain prices every request in your Claude Code history and shows how much each kind of token saving would have lowered the total. It runs locally in a few seconds, without calling a model.
@@ -28,17 +28,17 @@ Sidechain prices every request in your Claude Code history and shows how much ea
 
 Token savers report how much smaller they make one part of a conversation. What that is worth depends on how much of your spend that part represents.
 
-The table applies three typical cuts to a sample of six weeks of real Claude Code use, $891 at API prices:
+The table applies three typical cuts to a sample of real Claude Code use from 9 November to 31 December 2026, $982 at API prices:
 
 | Reduction | Share of spend affected | Maximum saving |
 |---|---|---|
-| Replies, 50% shorter | 2.7% | 1.4% |
-| Command output, 90% smaller | 10.0% | 9.0% |
-| All tool output, 85% smaller | 25.4% | 21.6% |
+| Replies, 50% shorter | 3.4% | 1.7% |
+| Command output, 90% smaller | 11.9% | 10.7% |
+| All tool output, 85% smaller | 28.3% | 24.0% |
 
-The largest cost in the sample, 51%, was cache reads: Claude Code sends the whole conversation again on every turn. Starting a new task with `/clear` after a long break would have saved up to 7.9%, close to the best case for command output.
+The largest cost in the sample, 49%, was cache reads: Claude Code sends the whole conversation again on every turn. Starting a new task with `/clear` after a long break would have saved up to 8.5%, more than the best case for shorter replies.
 
-<sub>The sample comes from one user, and a single long session makes up 91% of it. Without that session the maximum savings are 1.0%, 6.3% and 11.9%. The 90% figure is the upper end [rtk](https://github.com/rtk-ai/rtk) advertises for command output, and 85% is close to what [caveman](https://github.com/JuliusBrussee/caveman) reports for tool output in its own benchmark. The cuts are applied to the logs; neither tool was run.</sub>
+<sub>The sample comes from one user, and a single long session makes up 85% of the spend. Without that session the maximum savings are 1.1%, 11.5% and 18.2%. The 90% figure is the upper end [rtk](https://github.com/rtk-ai/rtk) advertises for command output, and 85% is close to what [caveman](https://github.com/JuliusBrussee/caveman) reports for tool output in its own benchmark. The cuts are applied to the logs; neither tool was run.</sub>
 
 ## Install
 
@@ -95,7 +95,8 @@ Sidechain is useful before installing a token saver, to see whether it is worth 
 ## Accuracy
 
 - Each request is priced on its own, with separate rates for cache reads and for 5-minute and 1-hour cache writes.
-- On the sample, the total is within 0.5% of the cost Claude Code records itself.
+- Claude Code recorded $932.06 for 19 sessions in the sample. The requests in their logs, priced by Sidechain, come to $872.21 (93.6%). The gap is mostly background calls, which Claude Code counts but doesn't log. Sidechain takes those from Claude Code's record.
+- The cost of a single reply or tool output is an estimate, based on the length of its text.
 - Savings are upper limits. They assume the agent would have done the same work with less context.
 - Amounts are API list prices. Pro and Max subscribers don't pay them, but they are a good proxy for how quickly a plan's limits are used.
 
