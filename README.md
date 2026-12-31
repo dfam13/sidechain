@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/social-preview.png" alt="sidechain: 90% off? Prove it." width="820">
+  <img src="https://raw.githubusercontent.com/dfam13/sidechain/main/assets/social-preview.png" alt="sidechain: 90% off? Prove it." width="820">
 </p>
 
 <p align="center">
@@ -11,15 +11,15 @@
   <a href="https://github.com/dfam13/sidechain/releases"><img src="https://img.shields.io/github/v/release/dfam13/sidechain?color=7A4BFF" alt="release"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-7A4BFF" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/dependencies-0-7A4BFF" alt="no dependencies">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-7A4BFF" alt="Apache-2.0"></a>
+  <a href="https://github.com/dfam13/sidechain/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-7A4BFF" alt="Apache-2.0"></a>
 </p>
 
 ```sh
-uvx --from git+https://github.com/dfam13/sidechain sidechain
+uvx sidechain
 ```
 
 <p align="center">
-  <img src="assets/terminal.png" alt="sidechain output for $891 of Claude Code. Cutting replies by 50% takes 1.4% off the bill, cutting command output by 90% takes 9.0%, cutting all tool output by 85% takes 21.6%. 51% of the bill was re-reading old context." width="820">
+  <img src="https://raw.githubusercontent.com/dfam13/sidechain/main/assets/terminal.png" alt="sidechain output for $891 of Claude Code. Cutting replies by 50% takes 1.4% off the bill, cutting command output by 90% takes 9.0%, cutting all tool output by 85% takes 21.6%. 51% of the bill was re-reading old context." width="820">
 </p>
 
 Sidechain prices every request in your Claude Code history and shows how much each kind of token saving would have lowered the total. It runs locally in a few seconds, without calling a model.
@@ -45,13 +45,13 @@ The largest cost in the sample, 51%, was cache reads: Claude Code sends the whol
 **Run without installing**, using [uv](https://docs.astral.sh/uv/):
 
 ```sh
-uvx --from git+https://github.com/dfam13/sidechain sidechain
+uvx sidechain
 ```
 
 **Install:**
 
 ```sh
-pip install git+https://github.com/dfam13/sidechain
+pip install sidechain
 sidechain
 ```
 
@@ -72,14 +72,14 @@ Requires Python 3.10 or newer, on Windows, macOS or Linux. No dependencies.
 |---|---|
 | `sidechain` | Savings by type, and the three changes with the largest effect |
 | `sidechain --shell 60 --replies 65` | The same, using the figures of a specific tool |
-| `sidechain audit` | [Full report](docs/audit.md): cost per completed task, context costs, plan limits, unused MCP servers |
+| `sidechain audit` | [Full report](https://github.com/dfam13/sidechain/blob/main/docs/audit.md): cost per completed task, context costs, plan limits, unused MCP servers |
 | `sidechain card -o card.png` | The result as an image, without names, paths or prompts |
-| `sidechain guard install` | [Optional hooks](docs/guard.md) that trim long test and build output, and warn before an expired conversation is reloaded |
+| `sidechain guard install` | [Optional hooks](https://github.com/dfam13/sidechain/blob/main/docs/guard.md) that trim long test and build output, and warn before an expired conversation is reloaded |
 
 `check`, `audit` and `card` accept `--since 30d`, `--project NAME` and `--session ID`. `check` and `audit` also accept `--json` and `--redact`.
 
 <p align="center">
-  <img src="assets/card.png" alt="The share card: what token savers really take off a Claude Code bill" width="640">
+  <img src="https://raw.githubusercontent.com/dfam13/sidechain/main/assets/card.png" alt="The share card: what token savers really take off a Claude Code bill" width="640">
 </p>
 
 ## Related tools
@@ -99,7 +99,7 @@ Sidechain is useful before installing a token saver, to see whether it is worth 
 - Savings are upper limits. They assume the agent would have done the same work with less context.
 - Amounts are API list prices. Pro and Max subscribers don't pay them, but they are a good proxy for how quickly a plan's limits are used.
 
-[How it works](docs/how-it-works.md) describes the method and its limitations.
+[How it works](https://github.com/dfam13/sidechain/blob/main/docs/how-it-works.md) describes the method and its limitations.
 
 ## Privacy
 
@@ -115,6 +115,6 @@ Sidechain makes no network calls and collects no telemetry. The reports only rea
 
 ## Contributing
 
-Reports of incorrect figures are especially helpful. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
+Reports of incorrect figures are especially helpful. See [CONTRIBUTING.md](https://github.com/dfam13/sidechain/blob/main/CONTRIBUTING.md) to get started.
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](https://github.com/dfam13/sidechain/blob/main/LICENSE)

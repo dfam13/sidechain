@@ -33,4 +33,4 @@ Each trimmed output, routed subagent and stopped prompt is logged to `~/.sidecha
 
 Once five sessions with code changes have run on each side, `sidechain audit` adds **GUARD ON VS OFF**: cost per verified task and verified rate for sessions with the guard against those without, with a 90% range from resampling sessions, a verdict (keep, roll back or not clear yet) and the same split per repo. If a repo shows roll back, `sidechain guard disable filter` there. Sessions before and after the install also differ in what you worked on, so treat it as a trend.
 
-The hook runs with the Python that ran the install, so it needs a permanent install: `pip install git+https://github.com/dfam13/sidechain`. `uvx` and the plugin only run the reports. It adds about 0.1 s per shell command. If it fails, the output passes through unchanged and the error goes to `~/.sidechain/errors.log`.
+The hook runs with the Python that ran the install, so it needs a permanent install: `pip install sidechain`. `uvx` and the plugin only run the reports. It adds about 0.1 s per shell command. If it fails, the output passes through unchanged and the error goes to `~/.sidechain/errors.log`.

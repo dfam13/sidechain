@@ -6,6 +6,7 @@
 - [Price files](pricing/README.md) for Bedrock and Vertex, by @kr1shhna.
 - Clearer README and docs, and a shorter title on the share card.
 - Tests also run on macOS.
+- Available on PyPI: `uvx sidechain` or `pip install sidechain`.
 
 ## 0.4.1
 

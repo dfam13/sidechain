@@ -183,7 +183,7 @@ def guard_cmd(args) -> int:
     if args.action == "install":
         if temporary_run() and not args.dry_run:
             print(f"the guard needs a permanent install, and {temporary_run()} isn't one. Run:\n"
-                  "  pip install git+https://github.com/dfam13/sidechain\n  sidechain guard install", file=sys.stderr)
+                  "  pip install sidechain\n  sidechain guard install", file=sys.stderr)
             return 1
         types = tuple(t.strip() for t in args.route_types.split(",") if t.strip())
         try:
